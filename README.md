@@ -1,5 +1,7 @@
 # KZ-AI：用强化学习让 AI 跑 CS 1.6 的 KZ 地图
 
+> 🎬 **演示视频：[bilibili BV1vZUxzuEiC](https://www.bilibili.com/video/BV1vZUxzuEiC/)**
+
 用**逐帧复刻 CS 1.6 移动物理的模拟器**（C++ / CUDA）大批量训练神经网络（PPO + 模仿世界纪录录像），
 
 > **训练方法：[训练方法.md](训练方法.md)**（PPO + 行为克隆 + 搜索老师 + DAgger，难点专项模型接力）
