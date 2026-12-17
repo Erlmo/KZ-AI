@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KZ AI 新图训练流程图（12-15）</title>
+<style>
+  body { margin:0; background:#f6f7f9; font-family:"Microsoft YaHei","PingFang SC",sans-serif; }
+  .wrap { max-width:760px; margin:0 auto; padding:10px; }
+  svg { width:100%; height:auto; display:block; }
+  text { font-size:13px; fill:#1d2330; }
+  .t { font-size:15px; font-weight:bold; }
+  .m { font-family:Consolas,monospace; font-size:12px; }
+  .s { font-size:12px; fill:#5c6577; }
+  .lbl { font-size:13px; font-weight:bold; }
+  .ln { stroke:#6b7280; stroke-width:1.8; fill:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<svg viewBox="0 0 720 1400" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+  </defs>
+
+  <!-- 开始 -->
+  <rect x="230" y="14" width="260" height="40" rx="20" fill="#1d2330"/>
+  <text x="360" y="39" text-anchor="middle" style="fill:#fff;font-weight:bold">新图（地图 + 高手录像）</text>
+  <line class="ln" x1="360" y1="54" x2="360" y2="74" marker-end="url(#a)"/>
+
+  <!-- 0 准备 -->
+  <rect x="70" y="76" width="580" height="60" rx="8" fill="#fff" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="86" y="100" class="t">0 开始前</text>
+  <text x="86" y="124">读 新图训练踩坑记录.md；用云机：只传代码/地图/录像/底座，build.sh 重新编译</text>
+  <line class="ln" x1="360" y1="136" x2="360" y2="154" marker-end="url(#a)"/>
+
+  <!-- 1 审路线 -->
+  <rect x="70" y="156" width="580" height="50" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="86" y="186" class="t" style="fill:#2563eb">1 审路线</text>
+  <text x="180" y="186" class="m">route_audit.py --verify --notes</text>
+  <line class="ln" x1="360" y1="206" x2="360" y2="224" marker-end="url(#a)"/>
+
+  <!-- 判断：要不要剪 -->
+  <polygon points="360,226 500,266 360,306 220,266" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="360" y="262" text-anchor="middle">录像有失误 / 重来</text>
+  <text x="360" y="280" text-anchor="middle">/ 可抄近路？</text>
+  <line class="ln" x1="500" y1="266" x2="538" y2="266" marker-end="url(#a)"/>
+  <text x="510" y="258" class="lbl" style="fill:#d97706">是</text>
+  <rect x="540" y="236" width="170" height="60" rx="8" fill="#fff" stroke="#d97706" stroke-width="1.5"/>
+  <text x="625" y="260" text-anchor="middle">你同意后才剪</text>
+  <text x="625" y="280" text-anchor="middle" class="s">中途：cut_and_retrain.py</text>
+  <polyline class="ln" points="625,296 625,330 364,330" marker-end="url(#a)"/>
+  <line class="ln" x1="360" y1="306" x2="360" y2="344" marker-end="url(#a)"/>
+  <text x="352" y="322" text-anchor="end" class="lbl" style="fill:#d97706">否</text>
+
+  <!-- 2 分类 + 计划 -->
+  <rect x="70" y="346" width="580" height="104" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="86" y="370" class="t" style="fill:#7c3aed">2 分类 + 出计划</text>
+  <text x="230" y="370" class="m">KZ_MAP=图名 python map_prep.py</text>
+  <text x="86" y="394">① 路段分类：9 类 + 连跳 / 攀岩 / 爬梯细节（难度、窄台、方块、怎么上下梯…）</text>
+  <text x="86" y="415">② 起跳分类：BJ / 慢跳等</text>
+  <text x="86" y="436">③ 训练计划 runs/types/图名_plan.txt：每段练法、给分、验收、训练参数</text>
+  <line class="ln" x1="360" y1="450" x2="360" y2="468" marker-end="url(#a)"/>
+
+  <!-- 3 训练 -->
+  <rect x="70" y="470" width="580" height="36" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="360" y="494" text-anchor="middle" class="t" style="fill:#059669">3 按计划分类型训练（全部显卡模拟器）</text>
+  <polyline class="ln" points="360,506 360,518 40,518 40,869"/>
+
+  <!-- 分支 1 连跳 -->
+  <line class="ln" x1="40" y1="565" x2="78" y2="565" marker-end="url(#a)"/>
+  <rect x="80" y="530" width="610" height="70" rx="8" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="94" y="551" class="lbl" style="fill:#2563eb">连跳 / 方块连跳</text>
+  <text x="94" y="572">chain_search（显卡）+ 全图 PPO；给分：进度 + 速度</text>
+  <text x="94" y="591" class="m">有方块：KZ_DOOR_DELAY=0 KZ_DOOR_CARRY=1 --door-nosink 0.5</text>
+
+  <!-- 分支 2 攀岩 -->
+  <line class="ln" x1="40" y1="647" x2="78" y2="647" marker-end="url(#a)"/>
+  <rect x="80" y="612" width="610" height="70" rx="8" fill="#fff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="94" y="633" class="lbl" style="fill:#7c3aed">攀岩</text>
+  <text x="94" y="654">climb_expert → climb_search2 → climb_dagger（难 / 极限 / 窄台 预算 ×2）</text>
+  <text x="94" y="673" class="m">PPO：--climb-zones auto --land-bonus 1</text>
+
+  <!-- 分支 3 梯子 -->
+  <line class="ln" x1="40" y1="729" x2="78" y2="729" marker-end="url(#a)"/>
+  <rect x="80" y="694" width="610" height="70" rx="8" fill="#fff" stroke="#0891b2" stroke-width="1.5"/>
+  <text x="94" y="715" class="lbl" style="fill:#0891b2">爬梯 / 梯子跳</text>
+  <text x="200" y="715" class="m">KZSIM_DLL=sim/kzsim_live.dll；PPO：--ladder-zones auto</text>
+  <text x="94" y="736">长梯 / 松手 / 横移 / 梯上停 + 梯子跳：chain_search 搜示范 → --teacher-bc</text>
+  <text x="94" y="755" class="s">梯子跳同样加 --land-bonus 1（落台站稳加分），中途掉梯扣分</text>
+
+  <!-- 分支 4 滑坡 -->
+  <line class="ln" x1="40" y1="803" x2="78" y2="803" marker-end="url(#a)"/>
+  <rect x="80" y="776" width="610" height="54" rx="8" fill="#fff" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="94" y="799" class="lbl" style="fill:#d97706">滑坡（待做）</text>
+  <text x="94" y="819">暂时跟全图 PPO，没有专门工具；验收看出坡不掉</text>
+
+  <!-- 分支 5 其他 -->
+  <line class="ln" x1="40" y1="869" x2="78" y2="869" marker-end="url(#a)"/>
+  <rect x="80" y="842" width="610" height="54" rx="8" fill="#fff" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="94" y="865" class="lbl" style="fill:#6b7280">平地跑 / 单跳 / 下落</text>
+  <text x="94" y="885">跟全图模型</text>
+
+  <!-- 汇合 -->
+  <polyline class="ln" points="690,565 706,565 706,912 360,912"/>
+  <line class="ln" x1="690" y1="647" x2="706" y2="647"/>
+  <line class="ln" x1="690" y1="729" x2="706" y2="729"/>
+  <line class="ln" x1="690" y1="803" x2="706" y2="803"/>
+  <line class="ln" x1="690" y1="869" x2="706" y2="869"/>
+  <line class="ln" x1="360" y1="912" x2="360" y2="928" marker-end="url(#a)"/>
+
+  <!-- 首次跑完 -->
+  <rect x="70" y="930" width="580" height="40" rx="8" fill="#fff" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="360" y="955" text-anchor="middle">第一次跑完全程 → 存进本地 web3d 回放给你看，之后专心练完成率</text>
+  <line class="ln" x1="360" y1="970" x2="360" y2="988" marker-end="url(#a)"/>
+
+  <!-- 4 验收 -->
+  <rect x="70" y="990" width="580" height="96" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="86" y="1013" class="t" style="fill:#dc2626">4 按类型验收</text>
+  <text x="200" y="1013" class="m">KZ_YAW_LP=0.4 KZ_YAW_JERK=2</text>
+  <text x="86" y="1036">全图：加噪声 ≥ 80/100 + 确定性 20/20；有方块：沉 / 不沉各测一遍</text>
+  <text x="86" y="1057">分段（chain_spot_eval）：连跳 / 方块连跳 / 爬梯段 往前 2% ≥ 95%</text>
+  <text x="86" y="1078">单跳：攀岩跳 / 梯子跳 ≥ 90%（难 / 极限 / 窄台 ≥ 80%）；交接点 ≥ 90%</text>
+  <line class="ln" x1="360" y1="1086" x2="360" y2="1104" marker-end="url(#a)"/>
+
+  <!-- 判断：都过了吗 -->
+  <polygon points="360,1106 500,1146 360,1186 220,1146" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="360" y="1151" text-anchor="middle">计划里每一条都过？</text>
+  <polyline class="ln" points="220,1146 16,1146 16,518 36,518" marker-end="url(#a)"/>
+  <text x="212" y="1138" text-anchor="end" class="lbl" style="fill:#dc2626">否：没过的那一类回第 3 步重练</text>
+  <line class="ln" x1="360" y1="1186" x2="360" y2="1212" marker-end="url(#a)"/>
+  <text x="368" y="1204" class="lbl" style="fill:#059669">是</text>
+
+  <!-- 5 导出 -->
+  <rect x="70" y="1214" width="580" height="40" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="360" y="1239" text-anchor="middle" class="t" style="fill:#059669">5 导出模型（给启动器用）</text>
+  <line class="ln" x1="360" y1="1254" x2="360" y2="1272" marker-end="url(#a)"/>
+
+  <!-- 6 游戏实测 -->
+  <rect x="70" y="1274" width="580" height="60" rx="8" fill="#fff" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="86" y="1298" class="t">6 进游戏实测（只限单机）</text>
+  <text x="86" y="1321">先备份 cstrike/config.cfg；kz_mpbhop 设置（方块沉不沉）和要测的规则一致</text>
+  <line class="ln" x1="360" y1="1334" x2="360" y2="1352" marker-end="url(#a)"/>
+
+  <!-- 结束 -->
+  <rect x="280" y="1354" width="160" height="38" rx="19" fill="#1d2330"/>
+  <text x="360" y="1378" text-anchor="middle" style="fill:#fff;font-weight:bold">完成</text>
+</svg>
+</div>
+</body>
+</html>

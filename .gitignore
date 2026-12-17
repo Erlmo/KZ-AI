@@ -1,0 +1,65 @@
+# ---------- 发布包（上传到 GitHub Releases，不进仓库）----------
+release_发布包/
+release_checkpoints/
+*.zip
+
+# ---------- 地图、录像、游戏资源（版权不属于本项目）----------
+kz_rl/maps/
+kz_rl/demos/
+kz_rl/downloads/
+kz_rl/viewer/maps/
+kz_rl/viewer/maptex/
+kz_rl/viewer/models/
+kz_rl/viewer/sounds/
+kz_rl/viewer/snaps/
+kz_rl/viewer/*_data.js
+kz_rl/viewer/demo_run.js
+kz_rl/viewer/map3d.js
+kz_rl/viewer/map_course.js
+kz_rl/viewer/*.json
+!kz_rl/viewer/notes/*.json
+*.bsp
+*.dem
+*.wad
+*.mdl
+*.wav
+*.amxx
+
+# ---------- 训练产物 ----------
+runs/
+*.pt
+*.npz
+*.npy
+*.csv
+*.kzin
+kz_rl/vision/data/
+kz_rl/vision/models/
+kz_rl/memread/*.csv
+kz_rl/cine/*/
+
+# ---------- 编译产物 ----------
+*.dll
+*.so
+*.exe
+*.obj
+*.lib
+*.exp
+*.pdb
+kz_rl/kzai_plugin/build/
+kz_rl/sim/gpu_cache/
+kz_rl/third_party/*
+!kz_rl/third_party/README.md
+!kz_rl/third_party/get_sdk.ps1
+__pycache__/
+*.pyc
+
+# ---------- 本地/私人 ----------
+开源前检查清单.md
+*.bak*
+*.log
+*.tmp
+*.token
+hosts.txt
+kzai_launcher.ini
+.vscode/
+.idea/
