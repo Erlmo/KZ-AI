@@ -1,0 +1,1711 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KZ 3D 回放</title>
+<style>
+  :root { --bg:#0a0c10; --panel:rgba(14,16,21,.58); --line:rgba(255,255,255,.08); --text:#eef1f6; --dim:#8b93a3;
+          --faint:rgba(255,255,255,.42); --ai:#7cc8ff; --gain:#54e39a; --loss:#ff7676; --cap:#ffd166;
+          --glass:rgba(14,16,21,.58); --radius:14px; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+               font:13px/1.45 "Inter","Segoe UI",system-ui,"Microsoft YaHei",sans-serif; overflow:hidden;
+               -webkit-font-smoothing:antialiased; }
+  #view { position:fixed; inset:0; }
+  canvas { display:block; }
+  .hud { position:fixed; pointer-events:none; }
+  .panel, .hudbox, #player { background:var(--glass); border:1px solid var(--line); border-radius:var(--radius);
+           backdrop-filter:blur(14px) saturate(1.2); -webkit-backdrop-filter:blur(14px) saturate(1.2);
+           box-shadow:0 10px 30px rgba(0,0,0,.28); }
+  .panel { padding:12px; pointer-events:auto; }
+  .cap-label, .hudtitle { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--faint); font-weight:600; }
+
+  /* 左上一列：本局信息 + 训练直播 */
+  #leftcol { position:fixed; top:14px; left:14px; width:232px; display:flex; flex-direction:column; gap:10px;
+             max-height:calc(100% - 272px); pointer-events:none; }
+  #leftcol .hud { position:relative; }
+  #train { overflow:hidden; display:flex; flex-direction:column; min-height:0; }
+  #train .th { display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; }
+  #train .tt { font-weight:600; font-size:13px; }
+  #train .spd { margin-left:auto; font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums; }
+  #train .chev { color:var(--faint); font-size:11px; transition:transform .2s; }
+  #train.folded .chev { transform:rotate(-90deg); }
+  #train.folded .tb { display:none; }
+  #train .tb { display:flex; flex-direction:column; gap:6px; margin-top:8px; overflow:auto; min-height:0; scrollbar-width:none; }
+  #train .tb::-webkit-scrollbar { display:none; }
+  .badge { font-size:10.5px; font-weight:600; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.08); color:var(--dim); }
+  .badge.live { background:rgba(84,227,154,.16); color:var(--gain); }
+  .badge.live::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--gain);
+                        margin-right:5px; vertical-align:1px; animation:pulse 1.6s infinite; }
+  .badge.done { background:rgba(124,200,255,.16); color:var(--ai); }
+  .badge.off { background:rgba(255,118,118,.14); color:var(--loss); }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #train .prog { height:4px; border-radius:2px; background:rgba(255,255,255,.08); overflow:hidden; }
+  #train .prog .fill { height:100%; width:0; border-radius:2px; background:linear-gradient(90deg, var(--ai), #a8dcff); transition:width .4s; }
+  #train .trow { display:flex; justify-content:space-between; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  #train .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }
+  #train .r { display:flex; flex-direction:column; gap:1px; font-size:10.5px; letter-spacing:.04em; color:var(--faint); }
+  #train .r b { color:var(--text); font-weight:600; font-size:13px; letter-spacing:0; font-variant-numeric:tabular-nums;
+                white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #train .sec { margin-top:2px; }
+  .seg.mini button { padding:4px; font-size:11.5px; }
+  #train .view { display:flex; flex-direction:column; gap:6px; }
+  #tr-curve, #tr-map { width:100%; height:86px; flex:none; display:block; border-radius:9px; background:rgba(0,0,0,.25); }
+  #train .legend { display:flex; gap:10px; font-size:10.5px; color:var(--faint); }
+  #train .legend i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:4px; vertical-align:0; }
+  #train .legend .sw { background:var(--gain); } #train .legend .ai { background:var(--ai); } #train .legend .gh { background:#e6e8ee; }
+
+  /* 本局信息 */
+  #info { width:100%; }
+  #info .t { font-weight:600; font-size:13px; margin-bottom:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #info .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }
+  #info .r { display:flex; flex-direction:column; gap:1px; font-size:10.5px; letter-spacing:.06em; color:var(--faint); }
+  #info .r b { color:var(--text); font-weight:600; font-size:13px; letter-spacing:0; font-variant-numeric:tabular-nums;
+               white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #info .r.wide { grid-column:1 / span 2; }
+
+  /* 左下：速度；右下：按键 */
+  .hudbox { bottom:80px; padding:12px 14px; text-shadow:0 1px 2px rgba(0,0,0,.6); }
+  #hud-speed { left:16px; display:flex; flex-direction:column; gap:8px; width:236px; }
+  #hud-keys { right:16px; display:flex; flex-direction:column; align-items:center; gap:8px; }
+  #speedrow { display:flex; align-items:baseline; gap:6px; }
+  #spd { font-size:46px; font-weight:700; line-height:1; letter-spacing:-1.5px; font-variant-numeric:tabular-nums;
+         min-width:3ch; transition:color .15s; }
+  #spdunit { font-size:12px; color:var(--faint); font-weight:600; }
+  #sbar { position:relative; width:100%; height:3px; border-radius:2px; background:rgba(255,255,255,.1); overflow:hidden; }
+  #sbar .fill { position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(255,255,255,.85); border-radius:2px; }
+  #sbar .capline { position:absolute; top:0; bottom:0; width:2px; background:var(--cap); }
+  #pills { display:flex; gap:6px; font-size:11.5px; font-variant-numeric:tabular-nums; }
+  .pill { padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.06); color:var(--dim); }
+  .pill b { color:var(--text); font-weight:600; }
+  #strafe { width:100%; }
+  #strafe .cap { display:flex; justify-content:space-between; font-size:10.5px; color:var(--faint); }
+  #strafe .bar { position:relative; height:2px; margin:7px 0 3px; border-radius:1px;
+                 background:linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.28) 50%, rgba(255,255,255,0)); }
+  #strafe .mid { position:absolute; left:50%; top:-4px; width:1px; height:10px; background:rgba(255,255,255,.45); }
+  #strafe .dot { position:absolute; top:-4px; width:10px; height:10px; margin-left:-5px; border-radius:50%;
+                 background:var(--ai); box-shadow:0 0 10px rgba(124,200,255,.7); transition:left .05s linear; }
+  #keys { display:grid; grid-template-columns:repeat(3, 38px); grid-auto-rows:32px; gap:5px; }
+  .k { display:flex; align-items:center; justify-content:center; border-radius:8px; font-weight:600; font-size:12.5px;
+       background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1); color:rgba(255,255,255,.45);
+       transition:background .05s, color .05s, transform .05s, box-shadow .05s; }
+  .k.on { background:var(--ai); border-color:var(--ai); color:#06121d; transform:translateY(1px);
+          box-shadow:0 0 14px rgba(124,200,255,.45); }
+  #k-w { grid-column:2; } #k-a { grid-column:1; grid-row:2; } #k-s { grid-column:2; grid-row:2; } #k-d { grid-column:3; grid-row:2; }
+  #k-j { grid-column:1 / span 2; grid-row:3; font-size:12px; } #k-c { grid-column:3; grid-row:3; font-size:12px; }
+  /* 鼠标左右摆动：中间往左/右伸出的条 = 这一刻转视角的快慢 */
+  #mouse { width:100%; display:flex; flex-direction:column; gap:5px; margin-top:2px; }
+  #mouse .row { display:flex; align-items:center; gap:6px; }
+  #mouse .ma { width:16px; text-align:center; font-size:11px; color:rgba(255,255,255,.3); transition:color .05s, text-shadow .05s; }
+  #mouse .ma.on { color:var(--ai); text-shadow:0 0 8px rgba(124,200,255,.8); }
+  #mouse .trk { position:relative; flex:1; height:8px; border-radius:4px; background:rgba(255,255,255,.07); overflow:hidden; }
+  #mouse .mid { position:absolute; left:50%; top:0; bottom:0; width:1px; background:rgba(255,255,255,.4); }
+  #mouse .fill { position:absolute; top:0; bottom:0; background:var(--ai); border-radius:4px; }
+  #mouse .val { font-size:10.5px; color:var(--faint); text-align:center; font-variant-numeric:tabular-nums; }
+
+  /* 跳跃统计（类似 KZ 插件的 jumpstats） */
+  #hud-js { left:16px; bottom:var(--js-bottom, 330px); width:236px; padding:10px 14px 11px; display:flex; flex-direction:column; gap:6px;
+            transition:opacity .3s; }
+  #hud-js.old { opacity:.55; }
+  #js-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  #js-type { font-size:11px; font-weight:700; letter-spacing:.08em; padding:1px 7px; border-radius:999px; background:rgba(255,255,255,.08); }
+  #js-dist { font-size:30px; font-weight:700; letter-spacing:-1px; line-height:1; font-variant-numeric:tabular-nums; }
+  #js-dist small { font-size:11px; color:var(--faint); font-weight:600; margin-left:3px; letter-spacing:0; }
+  #js-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:5px 8px; }
+  #js-grid div { display:flex; flex-direction:column; font-size:10px; color:var(--faint); letter-spacing:.04em; }
+  #js-grid b { font-size:13px; color:var(--text); font-weight:600; letter-spacing:0; font-variant-numeric:tabular-nums; }
+  #js-strafes { font-size:10.5px; color:var(--dim); font-variant-numeric:tabular-nums; line-height:1.5; word-break:break-all; }
+  #js-strafes .g { color:var(--gain); } #js-strafes .l { color:var(--loss); }
+
+  /* 准星（第一人称） */
+  #cross { left:50%; top:50%; width:0; height:0; }
+  #cross i { position:absolute; background:rgba(255,255,255,.9); box-shadow:0 0 2px rgba(0,0,0,.8); }
+  #cross .h { width:7px; height:2px; top:-1px; } #cross .v { width:2px; height:7px; left:-1px; }
+  #cross .l { left:-11px; } #cross .r { left:4px; } #cross .u { top:-11px; } #cross .d { top:4px; }
+
+  /* 到终点：画面中间显示用时 */
+  #finish { left:50%; top:30%; transform:translate(-50%,-50%) scale(.96); opacity:0; transition:opacity .25s, transform .25s;
+            text-align:center; padding:14px 34px 16px; border-radius:18px; background:var(--glass); border:1px solid var(--line);
+            backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); box-shadow:0 10px 40px rgba(0,0,0,.35); }
+  #finish.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
+  #finish .lab { font-size:11px; letter-spacing:.2em; color:var(--gain); font-weight:700; }
+  #finish .tm { font-size:56px; font-weight:700; letter-spacing:-1px; line-height:1.1; font-variant-numeric:tabular-nums; }
+  #finish .who { font-size:12px; color:var(--dim); margin-top:2px; }
+
+  /* 右上：控制 */
+  #controls { right:14px; top:58px; width:286px; display:flex; flex-direction:column; gap:10px; }
+  #controls.collapsed { display:none; }
+  #controls { max-height:calc(100vh - 150px); overflow-y:auto; }
+  #nt-box .nt-row { display:flex; gap:5px; }
+  #nt-box button { flex:1; border:1px solid var(--line); background:rgba(0,0,0,.28); color:var(--text); border-radius:8px; padding:6px 4px; font-size:12px; cursor:pointer; }
+  #nt-box button:hover { border-color:var(--ai); }
+  #nt-box .nt-primary { background:rgba(124,200,255,.18); }
+  #nt-box select, #nt-box textarea { width:100%; box-sizing:border-box; background:rgba(0,0,0,.28); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:5px 7px; font:inherit; font-size:12px; }
+  #nt-box textarea { resize:vertical; min-height:44px; }
+  #nt-range, #nt-msg { font-size:11px; color:var(--dim); }
+  #nt-list { display:flex; flex-direction:column; gap:4px; max-height:220px; overflow-y:auto; }
+  .nt-item { border:1px solid var(--line); border-radius:8px; padding:5px 7px; font-size:12px; background:rgba(0,0,0,.2); }
+  .nt-item .nt-h { display:flex; align-items:center; gap:6px; }
+  .nt-item .nt-dot { width:8px; height:8px; border-radius:50%; flex:none; }
+  .nt-item .nt-t { color:var(--dim); font-size:11px; margin-left:auto; }
+  .nt-item .nt-x { color:var(--text); margin-top:3px; white-space:pre-wrap; word-break:break-all; }
+  .nt-item .nt-ops { display:flex; gap:4px; margin-top:4px; }
+  .nt-item .nt-ops button { padding:2px 4px; font-size:11px; }
+  #ui-toggle { position:fixed; top:14px; right:14px; width:34px; height:34px; border-radius:50%; z-index:5; cursor:pointer;
+               display:flex; align-items:center; justify-content:center; font-size:16px; color:var(--dim);
+               background:var(--glass); border:1px solid var(--line); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+               transition:color .15s, transform .25s; }
+  #ui-toggle:hover { color:var(--text); }
+  #ui-toggle.open { color:var(--ai); transform:rotate(60deg); }
+  #controls .brand { display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; }
+  #controls .brand .dot { width:8px; height:8px; border-radius:50%; background:var(--ai); box-shadow:0 0 10px var(--ai); }
+  #controls .brand .sub { margin-left:auto; font-weight:500; font-size:11px; color:var(--faint); }
+  #controls .field { display:flex; flex-direction:column; gap:5px; }
+  .seg { display:flex; padding:3px; gap:3px; border-radius:10px; background:rgba(0,0,0,.28); border:1px solid var(--line); }
+  .seg button { flex:1; border:none; background:transparent; color:var(--dim); border-radius:7px; padding:6px 4px;
+                font:inherit; font-size:12.5px; cursor:pointer; transition:background .15s, color .15s; }
+  .seg button:hover:not(:disabled) { color:var(--text); }
+  .seg button.sel { background:rgba(255,255,255,.12); color:var(--text); font-weight:600; box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  .seg button:disabled { opacity:.35; cursor:default; }
+  .who { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; vertical-align:1px; }
+  .who.ai { background:#7cc8ff; } .who.wr { background:#ffd166; }
+  select { -webkit-appearance:none; appearance:none; width:100%; min-width:0; background:rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b93a3' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+           color:var(--text); border:1px solid var(--line); border-radius:9px; padding:7px 28px 7px 10px; font:inherit; font-size:12.5px;
+           cursor:pointer; text-overflow:ellipsis; }
+  select:hover { border-color:rgba(255,255,255,.18); }
+  select option { background:#151922; color:var(--text); }
+  #snap-sel optgroup { background:#0d1016; color:#9fb4ff; font-style:normal; font-weight:600; }
+  /* 快照：当前这局 + 列表 */
+  #snap-now { padding:9px 11px 10px; border-radius:10px; background:rgba(0,0,0,.28); border:1px solid var(--line); display:flex; flex-direction:column; gap:7px; }
+  #snap-now .sn-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  #snap-now .sn-res { font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.2px; }
+  #snap-now .sn-res.ok { color:#7ee787; } #snap-now .sn-res.bad { color:#ff9b8f; }
+  #snap-now .sn-mode { font-size:10.5px; padding:2px 8px; border-radius:999px; background:rgba(124,200,255,.16); color:var(--ai); white-space:nowrap; }
+  #snap-now .sn-mode.pick { background:rgba(255,255,255,.08); color:var(--dim); }
+  .sn-bar { position:relative; height:6px; border-radius:3px; background:rgba(255,255,255,.08); }
+  .sn-fill { position:absolute; left:0; top:0; bottom:0; border-radius:3px; background:#ff9b8f; }
+  .sn-fill.ok { background:#7ee787; }
+  .sn-best { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:#ffd166; border-radius:1px; display:none; }
+  #snap-now .sn-meta { font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums; }
+  #snap-quick { display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px; }
+  #snap-quick button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:7px 4px; border-radius:9px; cursor:pointer;
+                       background:rgba(255,255,255,.04); border:1px solid var(--line); color:var(--dim); font:inherit; }
+  #snap-quick button:hover { color:var(--text); background:rgba(255,255,255,.08); }
+  #snap-quick button b { font-size:12px; font-weight:600; color:var(--text); white-space:nowrap; }
+  #snap-quick button span { font-size:10.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #snap-quick button.sel { background:rgba(124,200,255,.16); border-color:rgba(124,200,255,.5); }
+  #snap-quick button:disabled { opacity:.35; cursor:default; }
+  #snap-more-t { cursor:pointer; } #snap-more-t:hover { color:var(--text); }
+  .snap-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:2px; }
+  .snap-head .chips label { padding:2px 8px; font-size:11px; }
+  #snap-list { max-height:230px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; margin-right:-4px; padding-right:4px;
+               scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.15) transparent; }
+  .sl-live, .sl-row { display:grid; grid-template-columns:10px 1fr auto; align-items:center; gap:4px 8px; padding:6px 8px; border-radius:8px;
+                      cursor:pointer; border:1px solid transparent; }
+  .sl-live:hover, .sl-row:hover { background:rgba(255,255,255,.06); }
+  .sl-live.sel, .sl-row.sel { background:rgba(124,200,255,.14); border-color:rgba(124,200,255,.4); }
+  .sl-dot { width:8px; height:8px; border-radius:50%; background:#ff9b8f; }
+  .sl-dot.ok { background:#7ee787; } .sl-dot.live { background:var(--ai); box-shadow:0 0 8px var(--ai); }
+  .sl-main { display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .sl-t { font-size:12.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sl-t .tag { font-size:10px; font-weight:700; padding:0 5px; border-radius:4px; margin-left:5px; vertical-align:1px; }
+  .sl-t .tag.new { background:rgba(124,200,255,.2); color:var(--ai); } .sl-t .tag.best { background:rgba(255,209,102,.2); color:#ffd166; }
+  .sl-mini { height:3px; border-radius:2px; background:rgba(255,255,255,.07); overflow:hidden; }
+  .sl-mini i { display:block; height:100%; background:#ff9b8f; } .sl-mini i.ok { background:#7ee787; }
+  .sl-r { font-size:10.5px; color:var(--faint); text-align:right; font-variant-numeric:tabular-nums; line-height:1.35; }
+  .sl-grp { display:flex; align-items:center; gap:6px; padding:7px 4px 3px; font-size:11px; color:var(--dim); cursor:pointer; user-select:none;
+            position:sticky; top:0; background:#141821; z-index:1; }
+  .sl-grp b { color:var(--text); font-weight:600; } .sl-grp .lv { color:var(--ai); font-size:10px; }
+  .sl-grp .sum { margin-left:auto; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .sl-grp .ar { width:10px; color:var(--faint); transition:transform .15s; } .sl-grp.fold .ar { transform:rotate(-90deg); }
+  .sl-empty { font-size:11.5px; color:var(--faint); padding:6px 8px; }
+  .chips { display:flex; flex-wrap:wrap; gap:5px; }
+  .chips label { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px; font-size:12px; color:var(--dim);
+                 background:rgba(255,255,255,.04); border:1px solid var(--line); cursor:pointer; user-select:none;
+                 transition:background .15s, color .15s, border-color .15s; }
+  .chips label:hover { color:var(--text); }
+  .chips input { display:none; }
+  .chips label:has(input:checked) { color:var(--text); background:rgba(124,200,255,.16); border-color:rgba(124,200,255,.45); }
+  #help { color:var(--faint); font-size:11px; line-height:1.5; }
+  #help kbd { font:inherit; padding:0 5px; border-radius:4px; background:rgba(255,255,255,.08); color:var(--dim); }
+
+  /* 底部播放栏 */
+  #player { position:fixed; left:50%; transform:translateX(-50%); width:min(920px, calc(100% - 32px)); bottom:16px; height:46px;
+            display:flex; align-items:center; gap:12px; padding:0 8px 0 7px; border-radius:999px; }
+  #play { width:32px; height:32px; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center;
+          background:var(--text); border:none; color:#0a0c10; font-size:11px; flex:none; cursor:pointer; }
+  #play:hover { background:#fff; }
+  .tlabel { font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; min-width:44px; flex:none; }
+  #t-cur { color:var(--text); text-align:right; }
+  #tr-away { display:none; font-size:12px; color:var(--dim); padding:6px 2px 2px; }
+  #tr-away a { color:var(--ai); text-decoration:none; }
+  #train.away #tr-away { display:block; }
+  #train.away .tb { display:none; }
+  #scrub { flex:1; -webkit-appearance:none; appearance:none; height:22px; background:transparent; cursor:pointer; margin:0; }
+  #scrub::-webkit-slider-runnable-track { height:4px; border-radius:2px;
+    background:linear-gradient(90deg, var(--ai) 0, var(--ai) var(--p, 0%), rgba(255,255,255,.14) var(--p, 0%)); }
+  #scrub::-moz-range-track { height:4px; border-radius:2px; background:rgba(255,255,255,.14); }
+  #scrub::-moz-range-progress { height:4px; border-radius:2px; background:var(--ai); }
+  #scrub::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:12px; margin-top:-4px; border-radius:50%;
+    background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.5); transition:transform .1s; }
+  #scrub::-moz-range-thumb { width:12px; height:12px; border:none; border-radius:50%; background:#fff; }
+  #scrub:hover::-webkit-slider-thumb { transform:scale(1.25); }
+  #rate { flex:none; width:auto; border-radius:999px; padding:5px 26px 5px 12px; background-position:right 9px center; }
+  #msg { left:50%; top:45%; transform:translate(-50%,-50%); font-size:15px; color:var(--dim); }
+  @media (max-width: 760px) {
+    #controls { top:58px; left:12px; right:12px; width:auto; max-height:calc(100% - 330px); overflow:auto; }
+    #leftcol { width:auto; right:60px; left:12px; top:14px; max-height:calc(100% - 300px); }
+    #info .grid { grid-template-columns:1fr 1fr 1fr; }
+    #info .r.wide { grid-column:auto; }
+    #spd { font-size:34px; }
+    #hud-speed { width:180px; } #hud-js { width:180px; } #js-strafes { display:none; }
+    #keys { grid-template-columns:repeat(3, 32px); grid-auto-rows:28px; }
+    .tlabel { min-width:36px; }
+    #finish .tm { font-size:40px; }
+  }
+</style>
+</head>
+<body>
+<div id="view"></div>
+
+<div id="leftcol">
+<div class="hud panel" id="info">
+  <div class="t" id="i-title">加载中…</div>
+  <div class="grid">
+    <div class="r">时间<b id="i-time">0.00s</b></div>
+    <div class="r">起跳次数<b id="i-jumps">0</b></div>
+    <div class="r">状态<b id="i-state">–</b></div>
+    <div class="r">脚底高度<b id="i-z">–</b></div>
+    <div class="r wide">结果<b id="i-prog">–</b></div>
+  </div>
+</div>
+<!-- 训练直播（原 map_live.html 的内容）：进度、关键数字、学习曲线、俯视小地图 -->
+<div class="hud panel" id="train">
+  <div class="th" id="train-head" title="点击展开 / 收起">
+    <span class="badge" id="tr-badge">连接中</span><span class="tt">训练</span><span class="spd" id="tr-speed"></span><span class="chev">▾</span>
+  </div>
+  <div id="tr-away"></div>
+  <div class="tb">
+    <div class="prog"><div class="fill" id="tr-fill"></div></div>
+    <div class="trow"><span id="tr-steps">–</span><span id="tr-eta"></span></div>
+    <div class="grid">
+      <div class="r">从起点最远<b id="tr-best">–</b></div>
+      <div class="r">最新一局<b id="tr-last">–</b></div>
+      <div class="r">训练局平均前进<b id="tr-avg">–</b></div>
+      <div class="r">训练局掉坑率<b id="tr-fell">–</b></div>
+    </div>
+    <div class="seg mini"><button id="tv-map" class="sel">俯视图</button><button id="tv-curve">学习曲线</button></div>
+    <div class="view" id="tview-map">
+      <canvas id="tr-map"></canvas>
+      <div class="legend"><span><i class="sw"></i>训练中</span><span><i class="ai"></i>当前回放</span><span><i class="gh"></i>对手</span></div>
+    </div>
+    <div class="view" id="tview-curve" style="display:none">
+      <canvas id="tr-curve"></canvas>
+      <div class="legend"><span>从起点跑到全程的 %（每次评估一个点）</span></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="hud" id="cross"><i class="h l"></i><i class="h r"></i><i class="v u"></i><i class="v d"></i></div>
+<div class="hud" id="finish"><div class="lab">FINISH · 到达终点</div><div class="tm" id="fin-time">0:00.00</div><div class="who" id="fin-who"></div></div>
+
+<div class="hud hudbox" id="hud-js" style="display:none">
+  <div id="js-head"><span class="hudtitle">跳跃统计 <span id="js-no"></span></span><span id="js-type">LJ</span></div>
+  <div id="js-dist">0<small>u</small></div>
+  <div id="js-grid">
+    <div>起跳速度<b id="js-pre">–</b></div><div>最高速度<b id="js-max">–</b></div><div>加速<b id="js-gain">–</b></div>
+    <div>摆动次数<b id="js-str">–</b></div><div>同步率<b id="js-sync">–</b></div><div>最高点<b id="js-h">–</b></div>
+    <div>腾空<b id="js-air">–</b></div><div>落差<b id="js-dz">–</b></div><div>助跑<b id="js-run">–</b></div>
+  </div>
+  <div id="js-strafes"></div>
+</div>
+<div class="hud hudbox" id="hud-speed" style="display:none">
+  <div class="hudtitle">水平速度</div>
+  <div id="speedrow"><span id="spd">0</span><span id="spdunit">u/s</span></div>
+  <div id="sbar"><div class="fill" id="sfill"></div><div class="capline" id="scap"></div></div>
+  <div id="pills"><span class="pill">起跳 <b id="p-jump">–</b></span><span class="pill">加速 <b id="p-gain">0</b>/s</span><span class="pill">竖直 <b id="p-vz">0</b></span></div>
+  <div id="strafe">
+    <div class="cap"><span>速度偏左</span><span id="st-ang">0°</span><span>偏右</span></div>
+    <div class="bar"><div class="mid"></div><div class="dot" id="st-dot"></div></div>
+  </div>
+</div>
+<div class="hud hudbox" id="hud-keys">
+  <div class="hudtitle">按键</div>
+  <div id="keys">
+    <div class="k" id="k-w">W</div><div class="k" id="k-a">A</div><div class="k" id="k-s">S</div>
+    <div class="k" id="k-d">D</div><div class="k" id="k-j">跳跃</div><div class="k" id="k-c">下蹲</div>
+  </div>
+  <div id="mouse">
+    <div class="row"><span class="ma" id="m-l">◀</span><div class="trk"><div class="mid"></div><div class="fill" id="m-fill"></div></div><span class="ma" id="m-r">▶</span></div>
+    <div class="val">鼠标 <span id="m-val">0°/s</span></div>
+  </div>
+</div>
+
+<button id="ui-toggle" title="展开 / 收起设置">⚙</button>
+<div class="hud panel" id="controls">
+  <div class="brand"><span class="dot"></span>KZ 回放<span class="sub">按 H 隐藏全部</span></div>
+  <div class="field"><span class="cap-label">地图</span><select id="map-sel" title="切换地图"></select></div>
+  <div class="field">
+    <span class="cap-label">回放</span>
+    <div class="seg"><button id="src-ai"><i class="who ai"></i>Eno</button><button id="src-demo"><i class="who wr"></i>世界记录</button></div>
+    <select id="snap-sel" hidden><option value="">最新快照（自动更新）</option></select>
+    <input type="checkbox" id="auto" checked hidden>
+    <!-- 正在放的这一局：结果一眼看清 -->
+    <div id="snap-now">
+      <div class="sn-top"><span class="sn-res" id="sn-res">–</span><span class="sn-mode" id="sn-mode">跟随训练</span></div>
+      <div class="sn-bar"><div class="sn-fill" id="sn-fill"></div><div class="sn-best" id="sn-best" title="这次训练跑得最远的位置"></div></div>
+      <div class="sn-meta" id="sn-meta"></div>
+    </div>
+    <div id="snap-quick">
+      <button data-q="live"><b>最新</b><span id="sq-live">跟着训练</span></button>
+      <button data-q="cur"><b>这次修改后最远</b><span id="sq-cur">–</span></button>
+      <button data-q="all"><b>历史最远</b><span id="sq-all">–</span></button>
+    </div>
+    <div class="snap-head" id="snap-more"><span class="cap-label" id="snap-more-t">全部快照 ▸</span>
+      <div class="chips">
+        <label title="只列出跑到终点的快照"><input type="checkbox" id="snap-fin" checked>只看跑完的</label>
+        <label title="跟随训练时：新快照比正在放的跑得更远（跑完的比用时更短）才换"><input type="checkbox" id="snap-better" checked>更远才换</label>
+      </div>
+    </div>
+    <div id="snap-list" style="display:none"></div>
+  </div>
+  <div class="field">
+    <span class="cap-label">视角</span>
+    <div class="seg"><button data-cam="fp">第一人称</button><button data-cam="tp">第三人称</button><button data-cam="top">俯视</button></div>
+    <div class="chips">
+      <label><input type="checkbox" id="ghost">对手</label>
+      <label title="正在训练的几百个 AI 的实时位置（绿色小点）"><input type="checkbox" id="swarm">训练群</label>
+      <label><input type="checkbox" id="hull">碰撞盒</label>
+      <label title="CS 原版脚步声（起跳、落地、跑步，按脚下材质）"><input type="checkbox" id="snd">声音</label>
+    </div>
+  </div>
+  <div class="field" id="nt-box">
+    <span class="cap-label">标注（可以优化 / 录像失误的路段，训练会读）</span>
+    <div class="nt-row"><button id="nt-a" title="把当前播放位置设为这段的起点">起点 = 当前</button><button id="nt-b" title="把当前播放位置设为这段的终点">终点 = 当前</button></div>
+    <div id="nt-range">还没选路段：暂停在开始处点"起点"，再到结束处点"终点"</div>
+    <select id="nt-type">
+      <option value="录像失误">录像失误（不要学，这里要更快）</option>
+      <option value="可以优化">可以优化（有更好的打法）</option>
+      <option value="必须这样">必须这样（停顿/慢是对的）</option>
+      <option value="其它">其它</option>
+    </select>
+    <textarea id="nt-text" rows="2" placeholder="说明，例如：落地丢了速度，应该直接接着连跳"></textarea>
+    <button id="nt-save" class="nt-primary">保存标注</button>
+    <div id="nt-msg"></div>
+    <div id="nt-list"></div>
+  </div>
+  <div id="help"><kbd>空格</kbd> 暂停　<kbd>←</kbd><kbd>→</kbd> 逐帧　<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 视角</div>
+</div>
+<div id="player">
+  <button id="play" title="播放 / 暂停（空格）">❚❚</button>
+  <span class="tlabel" id="t-cur">0.00s</span>
+  <input type="range" id="scrub" min="0" max="0" value="0">
+  <span class="tlabel" id="t-total">0.00s</span>
+  <select id="rate" title="播放速度"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+<div class="hud" id="msg"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// 地图：?map=<地图名>（默认 bkz_goldbhop），数据在 maps/<地图名>/（由 export_map3d.py 导出）
+window.MAP_NAME = (() => {
+  const m = new URLSearchParams(location.search).get("map") || "bkz_goldbhop";
+  return /^[\w.-]+$/.test(m) ? m : "bkz_goldbhop";
+})();
+window.MAP_DIR = "maps/" + MAP_NAME + "/";
+window.TRAIN_MAP = "bkz_goldbhop"; window.AWAY_DONE = false;  // 正在训练的地图（pollAI 从 map_live.json 读到后更新；直播快照只属于这张图）
+{ const v = Date.now();  // 加时间戳：重新导出地图后浏览器不会用缓存的旧文件
+  document.write(`<script src="${MAP_DIR}map3d.js?v=${v}"><\/script><script src="${MAP_DIR}demo_run.js?v=${v}"><\/script>`); }
+</script>
+<script src="models/cs_models.js" onerror="window.CS_MODELS=null"></script>
+<script>
+const $ = id => document.getElementById(id);
+if (!window.THREE) { $("msg").textContent = "three.js 加载失败（需要联网访问 cdnjs）"; throw new Error("no three"); }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// GoldSrc (x, y, z 向上) → three.js (x, z, -y)
+const G = (x, y, z) => new THREE.Vector3(x, z, -y);
+const BASIS = new THREE.Matrix4().set(1, 0, 0, 0,  0, 0, 1, 0,  0, -1, 0, 0,  0, 0, 0, 1);
+
+// ================================================================ 场景
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.autoClear = false;
+$("view").appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10141b);
+scene.fog = new THREE.Fog(0x10141b, 1200, 3600);
+// 灯光只影响人物模型（地图用自己的着色器）
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6a5e50, 1.25));
+const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+sun.position.set(0.35, 1, 0.45);
+scene.add(sun);
+const camera = new THREE.PerspectiveCamera(74, 1, 2, 8000);
+camera.rotation.order = "YXZ";
+
+// ================================================================ 贴图地图
+const texLoader = new THREE.TextureLoader();
+const texCache = {};
+function mapTexture(fn) {
+  if (!fn) return null;
+  if (!texCache[fn]) {
+    const t = texLoader.load(MAP_DIR + "maptex/" + fn);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    texCache[fn] = t;
+  }
+  return texCache[fn];
+}
+// 地图原版光照：BSP 里烘焙好的光照贴图拼成的图集（export_map3d.py 生成）
+const lightmapTex = texLoader.load(MAP_DIR + "maptex/_lightmap.png");
+lightmapTex.flipY = false;
+lightmapTex.minFilter = THREE.LinearFilter;
+lightmapTex.generateMipmaps = false;
+const LIGHT = { scale: 2.0, gamma: 0.85 };  // GoldSrc 的光照贴图偏暗，游戏里会加亮（overbright + 伽马）
+
+function mapMaterial(fn) {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,  // GoldSrc 的面是顺时针绕序
+    uniforms: { map: { value: mapTexture(fn) }, hasMap: { value: fn ? 1 : 0 }, offset: { value: new THREE.Vector3() },
+                lightmap: { value: lightmapTex }, alpha: { value: 1.0 }, lmScale: { value: LIGHT.scale }, lmGamma: { value: LIGHT.gamma },
+                fogColor: { value: scene.fog.color }, fogNear: { value: scene.fog.near }, fogFar: { value: scene.fog.far } },
+    vertexShader: `
+      uniform vec3 offset;
+      attribute vec2 luv;
+      varying vec2 vUv; varying vec2 vLuv; varying float vDepth;
+      void main() {
+        vUv = uv; vLuv = luv;
+        vec4 mv = modelViewMatrix * vec4(position + offset, 1.0);
+        vDepth = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform sampler2D map; uniform float hasMap;
+      uniform sampler2D lightmap; uniform float lmScale; uniform float lmGamma;
+      uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float alpha;
+      varying vec2 vUv; varying vec2 vLuv; varying float vDepth;
+      void main() {
+        vec3 lm = pow(texture2D(lightmap, vLuv).rgb, vec3(lmGamma)) * lmScale;
+        vec4 tx = hasMap > 0.5 ? texture2D(map, vUv) : vec4(0.5, 0.5, 0.5, 1.0);
+        if (tx.a < 0.5) discard;   // { 开头的贴图（风口格栅等）：透明像素挖空
+        vec3 base = tx.rgb;
+        float f = smoothstep(fogNear, fogFar, vDepth);
+        gl_FragColor = vec4(mix(min(base * lm, vec3(1.0)), fogColor, f), alpha);
+      }`
+  });
+}
+function buildMapMesh(m, ownMaterials) {
+  const group = new THREE.Group();
+  const mats = [];
+  m.groups.forEach(g => {
+    const n = g.pos.length / 3;
+    const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pos.set([g.pos[i * 3], g.pos[i * 3 + 2], -g.pos[i * 3 + 1]], i * 3);
+      nrm.set([g.nrm[i * 3], g.nrm[i * 3 + 2], -g.nrm[i * 3 + 1]], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(g.uv), 2));
+    geo.setAttribute("luv", new THREE.BufferAttribute(new Float32Array(g.uv2 || new Array(n * 2).fill(0)), 2));
+    const mat = ownMaterials ? mapMaterial(g.tex) : (sharedMats[g.tex] = sharedMats[g.tex] || mapMaterial(g.tex));
+    mats.push(mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    group.add(mesh);
+    if (!ownMaterials) mapMeshes.push(mesh);  // 不会动的部分用来挡第三人称镜头
+    mesh.userData.texName = g.name || g.tex || "";  // 脚步声按脚下贴图的材质选
+    soundMeshes.push(mesh);
+  });
+  scene.add(group);
+  mats.group = group;
+  return mats;
+}
+const sharedMats = {}, mapMeshes = [], soundMeshes = [];
+buildMapMesh(MAP3D.world, false);
+MAP3D.statics.forEach(s => buildMapMesh(s, false));
+const doors = MAP3D.doors.map(d => ({ mats: buildMapMesh(d.mesh, true), dir: G(d.dir[0], d.dir[1], d.dir[2]) }));
+// 可打碎的玻璃/风口格栅：AI 回放里按每帧记录的"已打碎"列表隐藏；高手录像按导出时算出的打碎帧（DEMO_RUN.break_frames）隐藏
+const breaks = (MAP3D.breaks || []).map(m => { const mats = buildMapMesh(m, true);
+  const grate = m.groups.some(g => (g.name || "").startsWith("{"));   // 风口格栅：不透明、挖空；玻璃：半透明
+  mats.forEach(x => { x.side = THREE.DoubleSide; if (!grate) { x.uniforms.alpha.value = 0.45; x.transparent = true; x.depthWrite = false; } });
+  return mats; });
+function updateBreaks(list, idx) {
+  const bf = DEMO_RUN.break_frames || [];
+  breaks.forEach((b, k) => { b.group.visible = list ? !list.includes(k) : !(bf[k] != null && idx >= bf[k]); });
+}
+function updateDoors(list) {
+  doors.forEach(d => d.mats.forEach(m => m.uniforms.offset.value.set(0, 0, 0)));
+  if (list) list.forEach(([k, pos]) => {
+    const d = doors[k];
+    if (d) d.mats.forEach(m => m.uniforms.offset.value.copy(d.dir).multiplyScalar(pos));
+  });
+}
+
+// ================================================================ 碰撞盒（可选显示，也是没有原版模型时的退路）
+function hullBox(color, opacity) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(32, 72, 32),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(32, 72, 32)), new THREE.LineBasicMaterial({ color })));
+  scene.add(g);
+  return g;
+}
+const meBox = hullBox(0x4fb3ff, 0.2), ghostBox = hullBox(0xc8ccd6, 0.14);
+function placeBox(g, f) {
+  g.position.copy(G(f.x, f.y, f.z));
+  g.rotation.y = f.yaw;
+  g.scale.y = f.duck ? 0.5 : 1;
+}
+
+// ================================================================ CS 原版模型（GoldSrc studio model，CPU 蒙皮）
+// 顶点存的是所属骨骼的局部坐标；每帧算出各骨骼在模型空间的矩阵，再把顶点变换过去。
+const tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion(), tmpV = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
+
+class StudioMesh {
+  constructor(data, { ghost = false, target = scene, texDir = "models/" } = {}) {
+    this.data = data;
+    this.root = new THREE.Group();
+    this.root.matrixAutoUpdate = false;
+    target.add(this.root);
+    const texs = data.textures.map(t => {
+      const tx = texLoader.load(texDir + t.file);
+      tx.flipY = false;
+      return tx;
+    });
+    this.parts = data.groups.map(g => {
+      const n = g.bone.length;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(g.uv), 2));
+      const masked = data.textures[g.tex] && data.textures[g.tex].masked;
+      const mat = ghost
+        ? new THREE.MeshBasicMaterial({ map: texs[g.tex], color: 0xdfe6f0, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide })
+        : new THREE.MeshLambertMaterial({ map: texs[g.tex], side: THREE.DoubleSide, alphaTest: masked ? 0.5 : 0 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      this.root.add(mesh);
+      return { geo, pos: g.pos, nrm: g.nrm, bone: g.bone, nbone: g.nbone };
+    });
+  }
+  // mats：每根骨骼在模型空间（GoldSrc 坐标）的 Matrix4
+  skin(mats) {
+    for (const p of this.parts) {
+      const P = p.geo.attributes.position.array, N = p.geo.attributes.normal.array;
+      for (let i = 0; i < p.bone.length; i++) {
+        let e = mats[p.bone[i]].elements;
+        const x = p.pos[i * 3], y = p.pos[i * 3 + 1], z = p.pos[i * 3 + 2];
+        P[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        P[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        P[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        e = mats[p.nbone[i]].elements;
+        const a = p.nrm[i * 3], b = p.nrm[i * 3 + 1], c = p.nrm[i * 3 + 2];
+        N[i * 3] = e[0] * a + e[4] * b + e[8] * c;
+        N[i * 3 + 1] = e[1] * a + e[5] * b + e[9] * c;
+        N[i * 3 + 2] = e[2] * a + e[6] * b + e[10] * c;
+      }
+      p.geo.attributes.position.needsUpdate = true;
+      p.geo.attributes.normal.needsUpdate = true;
+    }
+  }
+}
+
+// 从序列取一帧的骨骼局部变换（帧间、混合档位间都插值），写入 pos[]/quat[]（只写 mask 为真的骨骼）
+function sampleSeq(seq, frameF, blendF, nb, pos, quat, mask) {
+  const n = seq.numframes, nbl = seq.blends.length;
+  frameF = ((frameF % n) + n) % n;  // 倒放时帧号可能是负数
+  const f0 = Math.floor(frameF) % n, f1 = (f0 + 1) % n, ft = frameF - Math.floor(frameF);
+  const b0 = clamp(Math.floor(blendF), 0, nbl - 1), b1 = Math.min(b0 + 1, nbl - 1), bt = clamp(blendF - b0, 0, 1);
+  for (let j = 0; j < nb; j++) {
+    if (mask && !mask[j]) continue;
+    const get = (b, f) => seq.blends[b][f];
+    const read = (arr, q) => { q.set(arr[j * 7 + 3], arr[j * 7 + 4], arr[j * 7 + 5], arr[j * 7 + 6]); };
+    const A = get(b0, f0), B = get(b0, f1);
+    read(A, tmpQ); read(B, tmpQ2); tmpQ.slerp(tmpQ2, ft);
+    let px = A[j * 7] + (B[j * 7] - A[j * 7]) * ft, py = A[j * 7 + 1] + (B[j * 7 + 1] - A[j * 7 + 1]) * ft, pz = A[j * 7 + 2] + (B[j * 7 + 2] - A[j * 7 + 2]) * ft;
+    if (b1 !== b0 && bt > 0) {
+      const C = get(b1, f0), D = get(b1, f1);
+      const q3 = new THREE.Quaternion(), q4 = new THREE.Quaternion();
+      read(C, q3); read(D, q4); q3.slerp(q4, ft);
+      tmpQ.slerp(q3, bt);
+      px += ((C[j * 7] + (D[j * 7] - C[j * 7]) * ft) - px) * bt;
+      py += ((C[j * 7 + 1] + (D[j * 7 + 1] - C[j * 7 + 1]) * ft) - py) * bt;
+      pz += ((C[j * 7 + 2] + (D[j * 7 + 2] - C[j * 7 + 2]) * ft) - pz) * bt;
+    }
+    pos[j].set(px, py, pz);
+    quat[j].copy(tmpQ);
+  }
+}
+// CS 玩家模型的瞄准动作有 9 个混合档位，是 3×3 网格：档位 = 偏航列(0 左,1 中,2 右) + 3 × 俯仰行(0 上,1 中,2 下)。
+// s、t 都在 [0, 2]，四个角双线性混合。
+const gridTmp = Array.from({ length: 4 }, () => ({ pos: [], quat: [] }));
+function sampleAimGrid(seq, s, t, nb, pos, quat, mask) {
+  const s0 = clamp(Math.floor(s), 0, 1), t0 = clamp(Math.floor(t), 0, 1);
+  const fs = clamp(s - s0, 0, 1), ft = clamp(t - t0, 0, 1);
+  const corners = [[s0, t0], [s0 + 1, t0], [s0, t0 + 1], [s0 + 1, t0 + 1]];
+  corners.forEach(([cs, ct], k) => {
+    const T = gridTmp[k];
+    if (T.pos.length !== nb) { T.pos = Array.from({ length: nb }, () => new THREE.Vector3()); T.quat = Array.from({ length: nb }, () => new THREE.Quaternion()); }
+    sampleSeq(seq, 0, cs + 3 * ct, nb, T.pos, T.quat, mask);
+  });
+  const [A, B, C, D] = gridTmp;
+  for (let j = 0; j < nb; j++) {
+    if (mask && !mask[j]) continue;
+    tmpQ.copy(A.quat[j]).slerp(B.quat[j], fs);
+    tmpQ2.copy(C.quat[j]).slerp(D.quat[j], fs);
+    quat[j].copy(tmpQ).slerp(tmpQ2, ft);
+    tmpV.copy(A.pos[j]).lerp(B.pos[j], fs);
+    pos[j].copy(C.pos[j]).lerp(D.pos[j], fs).sub(tmpV).multiplyScalar(ft).add(tmpV);
+  }
+}
+
+function boneMatrices(bones, pos, quat, out) {
+  for (let j = 0; j < bones.length; j++) {
+    out[j].compose(pos[j], quat[j], ONE);
+    if (bones[j].parent >= 0) out[j].premultiply(out[bones[j].parent]);
+  }
+}
+
+const CS = window.CS_MODELS;
+function makeCSPlayer(ghost) {
+  const P = CS.player, nb = P.bones.length;
+  const spine = P.bones.findIndex(b => b.name === "Bip01 Spine");
+  const upper = P.bones.map((b, j) => { for (let k = j; k >= 0; k = P.bones[k].parent) if (k === spine) return true; return false; });
+  const lower = upper.map(u => !u);
+  const body = new StudioMesh(P, { ghost });
+  const gun = new StudioMesh(CS.pweapon, { ghost });
+  // p_ 武器：和人物同名的骨骼直接用人物的矩阵（GoldSrc 的 StudioMergeBones），其余用自己的局部变换
+  const W = CS.pweapon, wnb = W.bones.length;
+  const wmap = W.bones.map(b => P.bones.findIndex(pb => pb.name === b.name));
+  const wlocal = W.bones.map((b, j) => {
+    const a = W.seqs.idle.blends[0][0];
+    return new THREE.Matrix4().compose(new THREE.Vector3(a[j * 7], a[j * 7 + 1], a[j * 7 + 2]),
+      new THREE.Quaternion(a[j * 7 + 3], a[j * 7 + 4], a[j * 7 + 5], a[j * 7 + 6]), ONE);
+  });
+  const handP = P.bones.findIndex(b => b.name === "Bip01 R Hand");
+  const flashW = W.bones.findIndex(b => b.name === "flash");
+  return {
+    body, gun, nb, upper, lower, spine, gait: 0, lastSeq: "", gaitYaw: null, handP, flashLocal: flashW >= 0 ? wlocal[flashW] : null,
+    pos: Array.from({ length: nb }, () => new THREE.Vector3()), quat: Array.from({ length: nb }, () => new THREE.Quaternion()),
+    mats: Array.from({ length: nb }, () => new THREE.Matrix4()), wmats: Array.from({ length: wnb }, () => new THREE.Matrix4()),
+    wmap, wlocal, W,
+  };
+}
+
+const wrapDeg = a => { a = a % 360; if (a > 180) a -= 360; if (a < -180) a += 360; return a; };
+const gunHand = new THREE.Vector3(), gunTip = new THREE.Vector3(), gunTipM = new THREE.Matrix4();
+// 在当前腿部姿势 + 瞄准网格 (s, t) 下，手枪枪管的仰角（度，模型空间，正 = 朝上）
+function gunElevation(pl, aim, s, t) {
+  sampleAimGrid(aim, s, t, pl.nb, pl.pos, pl.quat, pl.upper);
+  boneMatrices(CS.player.bones, pl.pos, pl.quat, pl.mats);
+  const H = pl.mats[pl.handP];
+  gunHand.setFromMatrixPosition(H);
+  gunTip.setFromMatrixPosition(gunTipM.copy(pl.flashLocal).premultiply(H));
+  gunTip.sub(gunHand);
+  return Math.atan2(gunTip.z, Math.hypot(gunTip.x, gunTip.y)) * 180 / Math.PI;
+}
+
+// 一帧：选步态（腿）和持枪瞄准（上半身）动作，算骨骼，蒙皮，放到世界里。
+// 朝向按 CS：身体朝运动方向（gaityaw）；视角相对身体的左右偏差和上下俯仰，在瞄准动作的 3×3 网格里混合。
+// 偏差超过 120° 时身体转 180° 并倒放步态（倒着走）。
+function poseCSPlayer(pl, f, dt) {
+  const P = CS.player, S = P.seqs;
+  const speed = Math.hypot(f.vx, f.vy);
+  const viewYaw = f.yaw * 180 / Math.PI;
+  if (pl.gaitYaw === null) pl.gaitYaw = viewYaw;
+  if (speed > 5) {
+    pl.gaitYaw = Math.atan2(f.vy, f.vx) * 180 / Math.PI;
+  } else {
+    pl.gaitYaw += wrapDeg(viewYaw - pl.gaitYaw) * Math.min(1, dt * 3);  // 停下后身体慢慢转向视角
+  }
+  let twist = wrapDeg(viewYaw - pl.gaitYaw), backwards = false;
+  if (twist > 120) { pl.gaitYaw -= 180; twist -= 180; backwards = true; }
+  else if (twist < -120) { pl.gaitYaw += 180; twist += 180; backwards = true; }
+  pl.gaitYaw = wrapDeg(pl.gaitYaw);
+
+  let gname;
+  if (!f.og) gname = "jump";
+  else if (speed < 5) gname = f.duck ? "crouch_idle" : "idle1";
+  else if (f.duck) gname = "crouchrun";
+  else gname = speed < 135 ? "walk" : "run";
+  const gs = S[gname];
+  // 和 CS 客户端一样：步态帧号在不同动作之间连续（不重置）；走/跑按移动距离推进，其余（含跳跃）按 fps 循环
+  if (gs.linear > 0) pl.gait += (backwards ? -1 : 1) * speed * dt * gs.numframes / gs.linear;  // 脚步不打滑
+  else pl.gait += dt * gs.fps;
+  pl.gait = ((pl.gait % gs.numframes) + gs.numframes) % gs.numframes;
+  sampleSeq(gs, pl.gait, 0, pl.nb, pl.pos, pl.quat, pl.lower);
+  // 空中腿用 jump（骨盆是直立的），上半身也用站姿瞄准；只有蹲在地上才用 crouch_aim，否则枪口会被多抬高约 20°
+  const aim = S[f.duck && f.og ? "crouch_aim_onehanded" : "ref_aim_onehanded"];
+  // 3×3 瞄准网格：s 偏航（视角在身体左边 → 0）
+  const s = clamp((90 - twist) / 90, 0, 2);
+  // t 俯仰：三行的枪口仰角并不对称（站姿约 +56° / +13° / -38°），而且受腿部姿势影响。
+  // 所以在当前腿部姿势下实际算出三行的枪口仰角，再反推让枪口正好指向视角的 t。
+  const want = -(f.pitch || 0);  // GoldSrc 俯仰向下为正 → 仰角
+  const e = [0, 1, 2].map(tt => gunElevation(pl, aim, s, tt));
+  let t;
+  if (want >= e[0]) t = 0;
+  else if (want >= e[1]) t = (e[0] - want) / Math.max(1e-3, e[0] - e[1]);
+  else if (want >= e[2]) t = 1 + (e[1] - want) / Math.max(1e-3, e[1] - e[2]);
+  else t = 2;
+  sampleAimGrid(aim, s, t, pl.nb, pl.pos, pl.quat, pl.upper);
+  boneMatrices(P.bones, pl.pos, pl.quat, pl.mats);
+  pl.body.skin(pl.mats);
+  // 武器骨骼
+  pl.W.bones.forEach((b, j) => {
+    if (pl.wmap[j] >= 0) pl.wmats[j].copy(pl.mats[pl.wmap[j]]);
+    else pl.wmats[j].copy(pl.wlocal[j]).premultiply(pl.wmats[b.parent]);
+  });
+  pl.gun.skin(pl.wmats);
+  // 模型空间 → 世界：原点在玩家碰撞盒中心，身体朝向运动方向
+  const m = new THREE.Matrix4().makeRotationZ(pl.gaitYaw * Math.PI / 180).setPosition(f.x, f.y, f.z).premultiply(BASIS);
+  pl.body.root.matrix.copy(m); pl.gun.root.matrix.copy(m);
+  pl.body.root.matrixWorldNeedsUpdate = pl.gun.root.matrixWorldNeedsUpdate = true;
+}
+function setVisible(pl, v) { pl.body.root.visible = pl.gun.root.visible = v; }
+
+// 名字标签
+function makeLabel() {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  const tex = new THREE.CanvasTexture(c);
+  // 固定在屏幕上的大小（不随距离变小），远处也看得清
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
+  s.scale.set(0.24, 0.06, 1); s.renderOrder = 10;  // 约占屏幕高度 4%
+  s.userData = { c, tex, text: "" };
+  scene.add(s);
+  return s;
+}
+// 名字牌：半透明圆角胶囊 + 身份色圆点（Eno 淡蓝、世界记录金色），和页面面板同一风格
+const WHO = { ai: { name: "Eno", color: "#7cc8ff" }, demo: { name: "世界记录", color: "#ffd166" } };
+function setLabel(s, text, color) {
+  if (s.userData.text === text + color) return;
+  const x = s.userData.c.getContext("2d"), W = 512, H = 128;
+  x.clearRect(0, 0, W, H);
+  x.font = "600 46px 'Inter','Segoe UI',system-ui,'Microsoft YaHei'"; x.textBaseline = "middle";
+  const tw = x.measureText(text).width, pw = Math.min(W - 8, tw + 92), px = (W - pw) / 2, py = 26, ph = 76;
+  x.fillStyle = "rgba(12,14,19,.72)"; x.strokeStyle = color + "88"; x.lineWidth = 3;
+  x.beginPath(); x.roundRect ? x.roundRect(px, py, pw, ph, ph / 2) : x.rect(px, py, pw, ph); x.fill(); x.stroke();
+  x.fillStyle = color; x.beginPath(); x.arc(px + 36, py + ph / 2, 9, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#eef1f6"; x.textAlign = "left"; x.fillText(text, px + 58, py + ph / 2 + 2);
+  s.userData.tex.needsUpdate = true; s.userData.text = text + color;
+}
+const meLabel = makeLabel(), ghostLabel = makeLabel();
+
+const mePl = CS ? makeCSPlayer(false) : null, ghostPl = CS ? makeCSPlayer(true) : null;
+
+// ================================================================ 第一人称：v_ 武器模型（单独一遍渲染，不会插进墙里）
+const vmScene = new THREE.Scene();
+vmScene.add(new THREE.HemisphereLight(0xffffff, 0x50463a, 1.0));
+const vmSun = new THREE.DirectionalLight(0xffffff, 0.35); vmSun.position.set(0.3, 1, 0.6); vmScene.add(vmSun);
+let vm = null;
+if (CS) {
+  const V = CS.vweapon, vnb = V.bones.length;
+  vm = { mesh: new StudioMesh(V, { target: vmScene }), nb: vnb, frame: 0, bob: 0,
+         pos: Array.from({ length: vnb }, () => new THREE.Vector3()), quat: Array.from({ length: vnb }, () => new THREE.Quaternion()),
+         mats: Array.from({ length: vnb }, () => new THREE.Matrix4()) };
+}
+// 视角模型空间（x 前 y 左 z 上）→ 镜头空间（x 右 y 上 -z 前）。
+// CS 1.6 的 v_ 模型是按左手做的，游戏默认 cl_righthand 1 会左右镜像成右手持枪，这里同样把 y 镜像
+const VM_BASIS = new THREE.Matrix4().set(0, 1, 0, 0,  0, 0, 1, 0,  -1, 0, 0, 0,  0, 0, 0, 1);
+function poseViewmodel(f, dt) {
+  if (!vm) return;
+  const V = CS.vweapon, seq = V.seqs.idle;
+  vm.frame += dt * seq.fps;
+  sampleSeq(seq, vm.frame, 0, vm.nb, vm.pos, vm.quat, null);
+  boneMatrices(V.bones, vm.pos, vm.quat, vm.mats);
+  vm.mesh.skin(vm.mats);
+  // 跑动时轻微晃动（类似 cl_bob），跳跃时随竖直速度上下滞后
+  const speed = Math.hypot(f.vx, f.vy);
+  if (f.og) vm.bob += dt * speed / 40;
+  const amt = f.og ? clamp(speed / 250, 0, 1) : 0;
+  const off = new THREE.Matrix4().makeTranslation(Math.sin(vm.bob) * 0.35 * amt,
+    -Math.abs(Math.cos(vm.bob)) * 0.35 * amt + clamp(-f.vz * 0.0025, -0.7, 0.7), 0);
+  vm.mesh.root.matrix.copy(camera.matrixWorld).multiply(off).multiply(VM_BASIS);
+  vm.mesh.root.matrixWorldNeedsUpdate = true;
+}
+
+// 轨迹尾巴
+const TRAIL = 300;
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3));
+const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0x4fb3ff, transparent: true, opacity: 0.7 }));
+scene.add(trail);
+
+// ================================================================ 数据源
+// 统一格式：{x,y,z,vx,vy,vz,yaw(弧度),pitch(度),og,keys,vh,duck,doors}
+function fromAI(f) { return { x: f[0], y: f[1], z: f[2], vx: f[3], vy: f[4], vz: f[5], yaw: f[6], pitch: f[12] ?? 0, og: f[7], keys: f[8],
+                              doors: f[9] || [], vh: f[10] ?? 17, duck: f[11] === 1, broken: f[13] ?? [] }; }
+function fromDemo(f) { return { x: f[0], y: f[1], z: f[2], vx: f[3], vy: f[4], vz: f[5], yaw: f[6], pitch: f[7], og: f[8], keys: f[9],
+                                vh: f[10], duck: Math.abs(f[10] - 12) < 0.01, doors: null }; }
+const fmtTime = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+const demoRun = { title: "世界记录 · " + DEMO_RUN.name, frames: DEMO_RUN.frames.map(fromDemo),
+                  info: fmtTime((DEMO_RUN.frames.length - 1) / 100) + " 跑完全程" };
+let aiRun = null, src = "demo", cam = "tp", frame = 0, playing = true, lastSnap = -1, acc = 0;
+// ?from=帧&to=帧：只循环播这一段（看某个难点用）；&rate=0.25 慢放
+const _Q = new URLSearchParams(location.search);
+if (_Q.get("rate")) document.getElementById("rate").value = _Q.get("rate");
+const LOOP = _Q.get("from") ? { from: +_Q.get("from"), to: +(_Q.get("to") || 1e9) } : null;
+let pendingRun = null;                   // 播放中收到的新快照，等当前这局播完再换
+let camYaw = null, lastCamIdx = -1000;  // 第三人称追随镜头的朝向
+let camDist = 1000;                       // 第三人称镜头当前距离（被墙挡住时变短）
+const camRay = new THREE.Raycaster();
+
+// 第一人称镜头的视角平滑：前后对称的高斯加权平均（不滞后），只影响画面，不改数据。
+// AI 的视角每帧有细小的来回抖动（约为人类的 2 倍），旧快照的视角还只存了 2 位小数（最小 0.57°）
+function gaussSmooth(a, sigma) {
+  if (sigma <= 0) return a.slice();
+  const r = Math.ceil(sigma * 3), w = [];
+  for (let k = -r; k <= r; k++) w.push(Math.exp(-k * k / (2 * sigma * sigma)));
+  return a.map((_, i) => {
+    let s = 0, ws = 0;
+    for (let k = -r; k <= r; k++) { const j = i + k; if (j >= 0 && j < a.length) { s += a[j] * w[k + r]; ws += w[k + r]; } }
+    return s / ws;
+  });
+}
+// ================================================================ 声音（脚步声，按 CS 的规则）
+// 起跳：音量 1.0（所以连跳每一跳都有声）；落地：下落速度 > 200 时音量 0.5；
+// 地面跑：速度 ≥ 220 每 0.3 秒一步（音量 0.5），慢走每 0.4 秒（0.2），蹲着更轻。
+// 声音文件来自本地 CS 安装目录（export_sounds.py），只供本地观看。
+const SND = { ctx: null, bufs: {}, sets: null, mats: {}, on: false, loading: null, lastIdx: -1, lastRun: null,
+              stepTimer: 0, lastPick: {} };
+async function soundInit() {
+  if (SND.loading) return SND.loading;
+  SND.loading = (async () => {
+    SND.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const info = await (await fetch("sounds/materials.json")).json();
+    SND.sets = info.sets; SND.mats = info.materials;
+    const names = [...new Set(Object.values(SND.sets).flat())];
+    await Promise.all(names.map(async n => {
+      try { SND.bufs[n] = await SND.ctx.decodeAudioData(await (await fetch(`sounds/${n}.wav`)).arrayBuffer()); } catch (e) {}
+    }));
+  })();
+  return SND.loading;
+}
+function texType(name) {
+  let n = (name || "").toLowerCase();
+  while (n.length > 1 && (n[0] === "-" || n[0] === "+")) n = n.slice(2);   // 动画贴图前缀 +0 / -1
+  n = n.replace(/^[{!~ ]+/, "");
+  return SND.mats[n.slice(0, 12)] || "concrete";                          // 和 CS 一样只看前 12 个字符，默认混凝土
+}
+const downRay = new THREE.Raycaster();
+function groundType(f) {
+  downRay.set(G(f.x, f.y, f.z), new THREE.Vector3(0, -1, 0));
+  downRay.far = 80;
+  const hit = downRay.intersectObjects(soundMeshes, false)[0];
+  return hit ? texType(hit.object.userData.texName) : "concrete";
+}
+function playStep(type, vol) {
+  if (!SND.ctx || !SND.sets) return;
+  const list = (SND.sets[type] || SND.sets.concrete).filter(n => SND.bufs[n]);
+  if (!list.length) return;
+  let k = Math.floor(Math.random() * list.length);
+  if (list.length > 1 && list[k] === SND.lastPick[type]) k = (k + 1) % list.length;  // 不连续放同一个
+  SND.lastPick[type] = list[k];
+  const src = SND.ctx.createBufferSource(), g = SND.ctx.createGain();
+  src.buffer = SND.bufs[list[k]];
+  g.gain.value = vol * 0.8;
+  src.connect(g).connect(SND.ctx.destination);
+  src.start();
+}
+function soundUpdate(run, idx) {
+  // 只在正常播放时出声；换了一局、倒退、拖动跳帧都只重置，不补放
+  const jumpy = run !== SND.lastRun || idx < SND.lastIdx || idx - SND.lastIdx > 15;
+  if (!SND.on || !playing || jumpy || !SND.sets) { SND.lastIdx = idx; SND.lastRun = run; return; }
+  for (let k = SND.lastIdx + 1; k <= idx; k++) {
+    const a = run.frames[k - 1], b = run.frames[k];
+    if (!a || !b) continue;
+    if (a.og && !b.og && b.vz > 100) {                       // 起跳
+      playStep(groundType(a), 1.0); SND.stepTimer = 0.3;
+    } else if (!a.og && b.og && a.vz < -200) {               // 落地
+      playStep(groundType(b), 0.5); SND.stepTimer = 0.3;
+    } else if (b.og) {                                        // 地面上跑/走
+      const sp = Math.hypot(b.vx, b.vy);
+      SND.stepTimer -= 0.01;
+      if (sp > 50 && SND.stepTimer <= 0) {
+        const run_ = sp >= 220;
+        let vol = run_ ? 0.5 : 0.2, gap = run_ ? 0.3 : 0.4;
+        if (b.duck) { vol *= 0.35; gap += 0.1; }
+        playStep(groundType(b), vol); SND.stepTimer = gap;
+      }
+    }
+  }
+  SND.lastIdx = idx; SND.lastRun = run;
+}
+
+function sampleArr(a, t) { const i = Math.min(Math.floor(t), a.length - 1), j = Math.min(i + 1, a.length - 1); return a[i] + (a[j] - a[i]) * (t - i); }
+
+function precompute(run) {
+  let jumps = 0, jspeed = null;
+  run.jumpCount = []; run.jumpSpeed = [];
+  run.frames.forEach((f, i) => {
+    if (i && run.frames[i - 1].og && !f.og) { jumps++; jspeed = Math.hypot(f.vx, f.vy); }
+    run.jumpCount.push(jumps); run.jumpSpeed.push(jspeed);
+  });
+  computeJumpStats(run);
+}
+// 跳跃统计（照 KZ 插件 jumpstats 的算法）：每次起跳（地面→空中）到落地，
+// 距离 = 起跳点到落地点的水平距离 + 32（玩家碰撞盒宽度，KZ 的惯例）；
+// 摆动 = 按 A/D 换向的次数，每一下摆动单独算加速；同步率 = 按着 A/D 的空中帧里，转视角方向和按键一致的比例
+function computeJumpStats(run) {
+  const F = run.frames, foot = f => f.z - (f.duck ? 18 : 36);
+  run.jstats = []; run.jsIdx = new Int32Array(F.length).fill(-1);
+  let groundRun = 0, lastLand = -999; run._hopChain = 0;
+  for (let i = 1; i < F.length; i++) {
+    if (F[i].og) { groundRun++; continue; }
+    if (!F[i - 1].og) continue;
+    // i = 起跳后第一帧；往后找落地
+    let j = i; while (j < F.length && !F[j].og) j++;
+    if (j >= F.length) break;
+    const a = F[i - 1], b = F[j];
+    if (Math.hypot(b.x - a.x, b.y - a.y) > 600 || j - i < 8) { groundRun = 0; continue; }  // 传送或碰一下
+    const pre = Math.hypot(a.vx, a.vy);
+    let mx = pre, hmax = foot(a), syncN = 0, keyN = 0, strafes = [], cur = null;
+    for (let k = i; k < j; k++) {
+      const f = F[k], p = F[k - 1], sp = Math.hypot(f.vx, f.vy);
+      mx = Math.max(mx, sp); hmax = Math.max(hmax, foot(f));
+      const L = (f.keys & 4) !== 0, R = (f.keys & 8) !== 0;
+      const dir = L && !R ? -1 : R && !L ? 1 : 0;
+      if (dir) {
+        keyN++;
+        let dy = f.yaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        if ((dir < 0 && dy > 1e-4) || (dir > 0 && dy < -1e-4)) syncN++;   // 按 A 向左转（yaw 增大）、按 D 向右转
+        if (!cur || cur.dir !== dir) { cur = { dir, v0: Math.hypot(p.vx, p.vy), v1: sp, n: 0 }; strafes.push(cur); }
+        cur.v1 = sp; cur.n++;
+      }
+    }
+    const dz = foot(b) - foot(a);
+    const bhop = i - 1 - lastLand <= 2 && groundRun <= 2;           // 落地马上又跳 = 连跳
+    // 蹲跳（ducktap）：按着蹲起跳、跳得很低很短，是 CJ 的前置动作
+    const duckHop = (a.keys & 32) !== 0 && hmax - foot(a) < 25 && j - i < 40;
+    const prevHops = run._hopChain || 0;
+    // 只统计 KZ 插件里那类技术跳：LJ 长跳、HJ 高跳（落到更高的台子）、CJ / DCJ（蹲跳一两下后马上起跳）
+    let type = null;
+    if (bhop && prevHops >= 1 && !duckHop) type = prevHops >= 2 ? "DCJ" : "CJ";
+    else if (!bhop && !duckHop) type = dz > 12 ? "HJ" : Math.abs(dz) <= 12 ? "LJ" : null;
+    run._hopChain = duckHop ? (bhop ? prevHops + 1 : 1) : 0;
+    // 落地点：落地那一帧里，脚碰到地面之后人还会顺着地面滑一小段，所以按上一帧（还在空中）的位置和速度
+    // 算出"脚正好落到地面高度"的那一刻再量（KZ 插件的 jumpstats 也是这样修正的，不修正会多量 1–3 单位）
+    const p = F[j - 1], g0 = foot(b), z0 = foot(p);
+    let land = b;
+    {
+      const A = -400, B = p.vz, C = z0 - g0;              // z(t) = z0 + vz·t − ½·800·t²，求 z(t) = 落地高度
+      const disc = B * B - 4 * A * C;
+      if (disc >= 0) {
+        const t = (-B - Math.sqrt(disc)) / (2 * A);
+        if (t >= 0 && t <= 0.02) land = { x: p.x + p.vx * t, y: p.y + p.vy * t };
+      }
+    }
+    const dist = Math.hypot(land.x - a.x, land.y - a.y) + 32;   // + 32：玩家碰撞盒宽度（KZ 的惯例）
+    if (type && dist >= 100) {   // 原地小跳（不到 100 单位）不算
+      const st = { start: i, end: j, dist, distRaw: Math.hypot(b.x - a.x, b.y - a.y) + 32, pre, max: mx, gain: mx - pre,
+                   strafes: strafes.map(c => ({ dir: c.dir, gain: c.v1 - c.v0, n: c.n })), sync: keyN ? syncN / keyN * 100 : 0,
+                   height: hmax - foot(a), dz, air: (j - i + 1) / 100, run: groundRun / 100, type, no: run.jstats.length + 1 };
+      run.jstats.push(st);
+    }
+    lastLand = j; groundRun = 0;
+  }
+  // 每一帧显示的是"最近一次已落地的跳"；空中时显示正在进行这一跳之前那一跳
+  let q = -1;
+  for (let i = 0; i < F.length; i++) { while (q + 1 < run.jstats.length && run.jstats[q + 1].end <= i) q++; run.jsIdx[i] = q; }
+}
+function showJumpStats(run, idx) {
+  const box = $("hud-js");
+  const q = run.jsIdx ? run.jsIdx[idx] : -1;
+  if (q < 0) { box.style.display = "none"; return; }
+  const s_ = run.jstats[q];
+  box.style.display = "";
+  box.classList.toggle("old", idx - s_.end > 150);   // 落地 1.5 秒后变淡
+  if (box.dataset.q === String(q) + run.title) return;
+  box.dataset.q = String(q) + run.title;
+  $("js-no").textContent = "#" + s_.no;
+  $("js-type").textContent = s_.type;
+  $("js-dist").innerHTML = s_.dist.toFixed(1) + "<small>u</small>";
+  $("js-pre").textContent = s_.pre.toFixed(0);
+  $("js-max").textContent = s_.max.toFixed(0);
+  $("js-gain").textContent = (s_.gain >= 0 ? "+" : "") + s_.gain.toFixed(0);
+  $("js-str").textContent = s_.strafes.length;
+  $("js-sync").textContent = s_.sync.toFixed(0) + "%";
+  $("js-h").textContent = s_.height.toFixed(1);
+  $("js-air").textContent = s_.air.toFixed(2) + "s";
+  $("js-dz").textContent = (s_.dz >= 0 ? "+" : "") + s_.dz.toFixed(0);
+  $("js-run").textContent = s_.run > 0.02 ? s_.run.toFixed(2) + "s" : "—";
+  $("js-strafes").innerHTML = s_.strafes.slice(0, 12).map((c, k) =>
+    `${k + 1}${c.dir < 0 ? "A" : "D"} <span class="${c.gain >= 0 ? "g" : "l"}">${c.gain >= 0 ? "+" : ""}${c.gain.toFixed(0)}</span>`).join(" · ")
+    + (s_.strafes.length > 12 ? " …" : "");
+}
+precompute(demoRun);
+const current = () => (src === "ai" && aiRun ? aiRun : demoRun);
+const other = () => (src === "ai" ? demoRun : aiRun);
+
+function setSource(s) {
+  src = s;
+  $("src-ai").classList.toggle("sel", s === "ai"); $("src-demo").classList.toggle("sel", s === "demo");
+  const me = WHO[s === "ai" ? "ai" : "demo"], op = WHO[s === "ai" ? "demo" : "ai"];
+  setLabel(meLabel, me.name, me.color);
+  setLabel(ghostLabel, op.name, op.color);
+  frame = LOOP ? LOOP.from : 0; $("scrub").max = current().frames.length - 1;
+  $("t-total").textContent = ((current().frames.length - 1) / 100).toFixed(2) + "s";
+}
+function setCam(c) { cam = c; document.querySelectorAll("[data-cam]").forEach(b => b.classList.toggle("sel", b.dataset.cam === c)); }
+
+async function pollAI() {
+  try {
+    const live = await (await fetch("map_live.json?" + Date.now())).json();
+    // 正在训练的地图由训练程序写进 map_live.json；不是这张图就不显示直播（隔一会儿再看，可能换图了）
+    const tm = live.map || "bkz_goldbhop";
+    if (tm !== TRAIN_MAP) { TRAIN_MAP = tm; MINI = null; if (typeof snapIndex !== "undefined" && snapIndex) fillSnapSelect(); }
+    AWAY_DONE = !!live.done;   // 另一张图的训练已经结束：卡片只写"未在训练"，不再写"正在训练 xx"
+    if (MAP_NAME !== TRAIN_MAP) { $("src-ai").disabled = !aiRun; updateTrain(); setTimeout(pollAI, 10000); return; }
+    LIVE = live; liveOk = performance.now(); updateTrain();
+    const snap = live.eval ? live.eval.snapshot : -1;
+    if (snap !== lastSnap && snap >= 0) {
+      const e = await (await fetch("map_eval.json?" + Date.now())).json();
+      lastSnap = e.snapshot;
+      // 勾选了"只看跑完的"：没跑完的最新快照不切过去（等下一个跑完的）；还没有任何快照时照常显示
+      // （"只看跑完的"现在只筛选快照列表，不再挡住跟随训练；要不要换由"更远才换"决定）
+      // 勾选了"跑得更远才换"：比正在显示（或等着显示）的那局差就不换。跑完的 > 没跑完的；都跑完比用时，都没跑完比全程百分比
+      const score = e.reason === "到终点" ? 2 - e.seconds / 1e4 : e.frac;
+      if ($("snap-better").checked && aiRun && score <= aiBest) { setTimeout(pollAI, 3000); return; }
+      aiBest = score;
+      const run = { title: `Eno · 快照 #${e.snapshot}（训练 ${e.steps_m.toFixed(1)}M 步）`, frames: e.frames.map(fromAI), isAI: true,
+                    info: `${e.reason} · 全程 ${(e.frac * 100).toFixed(1)}%` };
+      { const lr = snapIndex.filter(x => (x.map || "bkz_goldbhop") === MAP_NAME).reduce((p, x) => (!p || (x.time || 0) > (p.time || 0) ? x : p), null);
+        run.meta = { run: lr ? lr.run : "", no: `#${e.snapshot}`, steps_m: e.steps_m, reason: e.reason, frac: e.frac, seconds: e.seconds, time: Date.now() / 1000 }; }
+      precompute(run);
+      if ($("snap-sel").value) { /* 正在看下拉框选中的快照：不切换 */ }
+      // 正在看 AI 时不打断当前这局：先存起来，等这局播完再换成最新快照
+      else if (src === "ai" && aiRun) pendingRun = run;
+      else { aiRun = run; if ($("auto").checked) setSource("ai"); }
+    }
+  } catch (err) { updateTrain(); }
+  $("src-ai").disabled = !aiRun;
+  setTimeout(pollAI, 3000);
+}
+
+// ---------------- 训练直播卡片（map_live.json：进度、学习曲线、训练中的 AI 位置）
+let LIVE = null, liveOk = 0, aiBest = -1;
+// 3D 场景里的"训练群"：几百个正在训练的 AI 的当前位置（绿色小点）
+const swarmGeo = new THREE.BufferGeometry();
+swarmGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * 1024), 3));
+swarmGeo.setDrawRange(0, 0);
+const swarmPts = new THREE.Points(swarmGeo, new THREE.PointsMaterial({ color: 0x54e39a, size: 14, transparent: true, opacity: 0.85,
+                                                                         depthWrite: false }));
+swarmPts.frustumCulled = false;
+scene.add(swarmPts);
+function canvasCtx(c) {
+  const dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return null;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  return [ctx, w, h];
+}
+function updateTrain() {
+  const card = $("train");
+  const b = $("tr-badge");
+  // 正在训练的是另一张图：卡片只显示一行"正在训练 xx · 切换过去"，不再整个隐藏
+  const away = MAP_NAME !== TRAIN_MAP;
+  card.style.display = ""; card.classList.toggle("away", away);
+  if (away && AWAY_DONE) {
+    b.textContent = "未在训练"; b.className = "badge"; $("tr-speed").textContent = "";
+    $("tr-away").innerHTML = `上次训练：<b>${TRAIN_MAP}</b>（已完成）`;
+    return;
+  }
+  if (away) {
+    b.textContent = "训练中"; b.className = "badge live"; $("tr-speed").textContent = "";
+    $("tr-away").innerHTML = `正在训练 <b>${TRAIN_MAP}</b> · <a href="?map=${TRAIN_MAP}">切换过去看 ›</a>`;
+    return;
+  }
+  if (!LIVE || !LIVE.status) { b.textContent = "未在训练"; b.className = "badge"; return; }
+  const st = LIVE.status, stale = performance.now() - liveOk > 15000;
+  b.textContent = LIVE.done ? "已完成" : stale ? "已断开" : "训练中";
+  b.className = "badge " + (LIVE.done ? "done" : stale ? "off" : "live");
+  const pct = LIVE.done ? 100 : Math.min(100, st.steps_m / st.total_m * 100);
+  $("tr-fill").style.width = pct + "%";
+  $("tr-speed").textContent = LIVE.done ? "" : `${st.kfps.toFixed(0)}k 步/秒`;
+  $("tr-steps").textContent = `${st.steps_m.toFixed(1)} / ${st.total_m.toFixed(0)}M 步`;
+  const eta = (st.total_m - st.steps_m) * 1000 / Math.max(1, st.kfps) / 60;
+  $("tr-eta").textContent = LIVE.done ? "完成" : `还需约 ${eta < 1 ? "1" : Math.ceil(eta)} 分钟`;
+  const H = LIVE.history || [];
+  const len = LIVE.eval && LIVE.eval.frac > 0 ? LIVE.eval.progress / LIVE.eval.frac : 28000;  // 路线全长
+  if (H.length) {
+    const last = H[H.length - 1];
+    $("tr-best").textContent = (Math.max(...H.map(r => r[1])) / len * 100).toFixed(1) + "%";
+    $("tr-avg").textContent = last[2].toFixed(0);
+    $("tr-fell").textContent = last[3].toFixed(1) + "%";
+  }
+  if (LIVE.eval) $("tr-last").textContent = LIVE.eval.reason === "到终点" ? fmtTime(LIVE.eval.seconds) : `${LIVE.eval.reason} ${(LIVE.eval.frac * 100).toFixed(0)}%`;
+  // 学习曲线
+  const cc = canvasCtx($("tr-curve"));
+  if (cc && H.length > 1) {
+    const [ctx, w, h] = cc, x0 = H[0][0], x1 = H[H.length - 1][0];
+    const X = s => 26 + (w - 32) * (s - x0) / Math.max(1e-6, x1 - x0), Y = p => h - 16 - (h - 24) * p / 100;
+    ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.lineWidth = 1; ctx.font = "9.5px system-ui"; ctx.fillStyle = "rgba(255,255,255,.4)";
+    [0, 50, 100].forEach(p => { ctx.beginPath(); ctx.moveTo(26, Y(p)); ctx.lineTo(w - 4, Y(p)); ctx.stroke(); ctx.fillText(p + "%", 2, Y(p) + 3); });
+    ctx.fillText(x0.toFixed(0) + "M", 26, h - 3); ctx.textAlign = "right"; ctx.fillText(x1.toFixed(0) + "M 步", w - 4, h - 3); ctx.textAlign = "left";
+    const grad = ctx.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, "rgba(124,200,255,.35)"); grad.addColorStop(1, "rgba(124,200,255,0)");
+    ctx.beginPath(); H.forEach((r, i) => { const q = [X(r[0]), Y(Math.min(100, r[1] / len * 100))]; i ? ctx.lineTo(...q) : ctx.moveTo(...q); });
+    ctx.lineTo(X(x1), h); ctx.lineTo(X(x0), h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    ctx.beginPath(); H.forEach((r, i) => { const q = [X(r[0]), Y(Math.min(100, r[1] / len * 100))]; i ? ctx.lineTo(...q) : ctx.moveTo(...q); });
+    ctx.strokeStyle = "#7cc8ff"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  // 3D 训练群
+  const sw = (!LIVE.done && !stale && $("swarm").checked && LIVE.swarm) ? LIVE.swarm : [];
+  const arr = swarmGeo.attributes.position.array, n = Math.min(sw.length, 1024);
+  for (let i = 0; i < n; i++) { const v = G(sw[i][0], sw[i][1], sw[i][2]); arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z; }
+  swarmGeo.setDrawRange(0, n); swarmGeo.attributes.position.needsUpdate = true;
+}
+// 俯视小地图：路线、训练群、当前回放的人和对手（每秒刷新几次）
+let MINI = null, miniT = 0;
+function drawMini(meF, otherF) {
+  const now = performance.now();
+  if (now - miniT < 120 || $("train").classList.contains("folded")) return;
+  miniT = now;
+  if (!MINI) {
+    const fr = DEMO_RUN.frames; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    fr.forEach(f => { x0 = Math.min(x0, f[0]); x1 = Math.max(x1, f[0]); y0 = Math.min(y0, f[1]); y1 = Math.max(y1, f[1]); });
+    MINI = { x0, y0, x1, y1, path: fr.filter((_, i) => i % 8 === 0) };
+  }
+  const cc = canvasCtx($("tr-map")); if (!cc) return;
+  const [ctx, w, h] = cc, m = MINI, pad = 8;
+  const s = Math.min((w - 2 * pad) / (m.x1 - m.x0), (h - 2 * pad) / (m.y1 - m.y0));
+  const P = (x, y) => [w / 2 + (x - (m.x0 + m.x1) / 2) * s, h / 2 - (y - (m.y0 + m.y1) / 2) * s];
+  ctx.beginPath(); m.path.forEach((f, i) => { const q = P(f[0], f[1]); i ? ctx.lineTo(...q) : ctx.moveTo(...q); });
+  ctx.strokeStyle = "rgba(255,255,255,.16)"; ctx.lineWidth = 1.2; ctx.stroke();
+  if (LIVE && LIVE.swarm && $("swarm").checked) {
+    ctx.fillStyle = "rgba(84,227,154,.75)";
+    LIVE.swarm.forEach(p => { const [x, y] = P(p[0], p[1]); ctx.fillRect(x - 1, y - 1, 2.2, 2.2); });
+  }
+  const dot = (f, col, r) => { if (!f) return; const [x, y] = P(f.x, f.y); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+  dot(otherF, "#e6e8ee", 3);
+  if (meF) {
+    const [x, y] = P(meF.x, meF.y);
+    ctx.strokeStyle = "#7cc8ff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(meF.yaw) * 10, y - Math.sin(meF.yaw) * 10); ctx.stroke();
+    dot(meF, "#7cc8ff", 4);
+  }
+}
+
+// ---------------- 快照下拉框（viewer/snaps/index.json，由评估进程和 export_snaps.py 写入）
+let snapIndex = [];
+// 每一项：🆕 最新 / 🏆 本轮最快，✅ 跑完（用时）/ ❌ 失败（原因 + 跑到哪），再加训练步数和保存时间
+function snapText(e, newestId, bestId) {
+  const tag = typeof e.snapshot === "number" ? `#${e.snapshot}`
+            : String(e.snapshot).replace(/^last-/, "").replace("最好", "随机最好");
+  const badge = e.id === newestId ? "🆕 " : e.id === bestId ? "🏆 " : "";
+  const res = e.reason === "到终点" ? `✅ 跑完 ${e.seconds.toFixed(2)}s`
+            : `❌ ${e.reason} @${(e.frac * 100).toFixed(0)}%`;
+  const t = e.time ? " · " + new Date(e.time * 1000).toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit"}) : "";
+  return `${badge}${res}　${tag} · ${Math.round(e.steps_m)}M 步${t}`;
+}
+function fillSnapSelect() {
+  const sel = $("snap-sel"), cur = sel.value, fin = $("snap-fin").checked;
+  const all = snapIndex.filter(e => (e.map || "bkz_goldbhop") === MAP_NAME);
+  const list = all.filter(e => !fin || e.reason === "到终点");
+  const head = MAP_NAME === TRAIN_MAP ? "▶ 最新快照（自动更新）" : (list.length ? "选择 Eno 的快照…" : "这张图还没有 Eno 的快照");
+  // 按训练分组：最新的一轮在最上面；组内新的在上
+  const score = e => e.time || e.steps_m;
+  const newest = all.reduce((a, e) => (!a || score(e) > score(a) ? e : a), null);
+  const groups = {};
+  for (const e of list) (groups[e.run] = groups[e.run] || []).push(e);
+  const runs = Object.keys(groups).sort((a, b) =>
+    Math.max(...groups[b].map(e => e.steps_m)) - Math.max(...groups[a].map(e => e.steps_m)));
+  let html = `<option value="">${head}</option>`;
+  for (const run of runs) {
+    const es = groups[run].slice().sort((a, b) => b.steps_m - a.steps_m);
+    const fins = all.filter(e => e.run === run && e.reason === "到终点");
+    const best = fins.reduce((a, e) => (!a || e.seconds < a.seconds ? e : a), null);
+    const live = newest && newest.run === run ? "（训练中）" : "";
+    const sum = fins.length ? `跑完 ${fins.length}/${all.filter(e => e.run === run).length}，最快 ${best.seconds.toFixed(2)}s` : "还没跑完过";
+    html += `<optgroup label="${run}${live} · ${sum}">` +
+      es.map(e => `<option value="${e.id}" style="color:${e.reason === "到终点" ? "#7ee787" : "#ff9b8f"}">` +
+                   `${snapText(e, newest && newest.id, best && best.id)}</option>`).join("") + `</optgroup>`;
+  }
+  sel.innerHTML = html;
+  if (cur && list.some(e => e.id === cur)) sel.value = cur;
+  else if (cur) { const o = document.createElement("option"); o.value = cur; o.textContent = "（已选中）" + cur; sel.appendChild(o); sel.value = cur; }
+}
+// 快照列表（代替原来的下拉框）：按训练分组，每行一局：结果 + 跑到哪的进度条 + 训练步数/时间
+const snapFold = {};
+let snapListKey = "";
+function fmtClock(sec) { const m = Math.floor(sec / 60), r = sec - m * 60; return m ? `${m}:${r.toFixed(2).padStart(5, "0")}` : r.toFixed(2) + "s"; }
+function snapResult(e) { return e.reason === "到终点" ? `✓ ${fmtClock(e.seconds)}` : `${e.reason} ${(e.frac * 100).toFixed(1)}%`; }
+function renderSnapList() {
+  const box = $("snap-list"), cur = $("snap-sel").value, fin = $("snap-fin").checked;
+  const all = snapIndex.filter(e => (e.map || "bkz_goldbhop") === MAP_NAME);
+  const score = e => e.time || e.steps_m;
+  const newest = all.reduce((a, e) => (!a || score(e) > score(a) ? e : a), null);
+  const training = MAP_NAME === TRAIN_MAP && LIVE && !LIVE.done;
+  const key = JSON.stringify([all.length, newest && newest.id, cur, fin, training, snapFold]);
+  if (key === snapListKey) return;
+  snapListKey = key;
+  const groups = {};
+  for (const e of all) (groups[e.run] = groups[e.run] || []).push(e);
+  const runs = Object.keys(groups).sort((a, b) => Math.max(...groups[b].map(score)) - Math.max(...groups[a].map(score)));
+  let html = "";
+  if (MAP_NAME === TRAIN_MAP) {
+    html += `<div class="sl-live${cur ? "" : " sel"}" data-id=""><i class="sl-dot live"></i>
+      <div class="sl-main"><div class="sl-t">跟随训练（自动换成最新的一局）</div></div><div class="sl-r">${training ? "训练中" : "已停"}</div></div>`;
+  }
+  runs.forEach((run, gi) => {
+    const es = groups[run].slice().sort((a, b) => score(b) - score(a));
+    const fins = es.filter(e => e.reason === "到终点");
+    const best = fins.length ? fins.reduce((a, e) => (e.seconds < a.seconds ? e : a)) : es.reduce((a, e) => (e.frac > a.frac ? e : a));
+    const isLive = training && newest && newest.run === run;
+    const fold = run in snapFold ? snapFold[run] : gi > 0;           // 默认只展开最新的一次训练
+    const sum = fins.length ? `跑完 ${fins.length}/${es.length} · 最快 ${fmtClock(best.seconds)}` : `最远 ${(best.frac * 100).toFixed(1)}%`;
+    html += `<div class="sl-grp${fold ? " fold" : ""}" data-run="${run}"><span class="ar">▾</span><b>${run}</b>${isLive ? '<span class="lv">● 训练中</span>' : ""}<span class="sum">${sum}</span></div>`;
+    if (fold) return;
+    const shown = es.filter(e => !fin || e.reason === "到终点");
+    if (!shown.length) html += `<div class="sl-empty">这次训练还没有跑完的（取消"只看跑完的"可看全部）</div>`;
+    for (const e of shown) {
+      const ok = e.reason === "到终点";
+      const tag = e === newest ? '<span class="tag new">最新</span>' : e === best ? `<span class="tag best">${ok ? "最快" : "最远"}</span>` : "";
+      const no = typeof e.snapshot === "number" ? `#${e.snapshot}` : String(e.snapshot);
+      const tm = e.time ? new Date(e.time * 1000).toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit"}) : "";
+      html += `<div class="sl-row${cur === e.id ? " sel" : ""}" data-id="${e.id}" title="${run} ${no}：${snapResult(e)}">
+        <i class="sl-dot${ok ? " ok" : ""}"></i>
+        <div class="sl-main"><div class="sl-t">${snapResult(e)}${tag}</div><div class="sl-mini"><i class="${ok ? "ok" : ""}" style="width:${(ok ? 100 : e.frac * 100).toFixed(1)}%"></i></div></div>
+        <div class="sl-r">${no} · ${Math.round(e.steps_m)}M<br>${tm}</div></div>`;
+    }
+  });
+  if (!html) html = `<div class="sl-empty">这张图还没有 Eno 的快照</div>`;
+  box.innerHTML = html;
+  box.querySelectorAll("[data-id]").forEach(el => el.onclick = () => pickSnap(el.dataset.id));
+  box.querySelectorAll(".sl-grp").forEach(el => el.onclick = () => {
+    snapFold[el.dataset.run] = !el.classList.contains("fold"); snapListKey = ""; renderSnapList();
+  });
+}
+// 三个快捷按钮：最新（跟随训练）/ 这次修改后最远（当前这次训练的各轮，如 ugb_r1、ugb_r2…）/ 历史最远（这张图全部）
+function snapBest(list) {   // 跑完的比用时，都没跑完比全程百分比
+  const sc = e => e.reason === "到终点" ? 2 - e.seconds / 1e4 : e.frac;
+  return list.reduce((a, e) => (!a || sc(e) > sc(a) ? e : a), null);
+}
+function snapQuickTargets() {
+  const all = snapIndex.filter(e => (e.map || "bkz_goldbhop") === MAP_NAME);
+  const newest = all.reduce((a, e) => (!a || (e.time || 0) > (a.time || 0) ? e : a), null);
+  const fam = r => String(r).replace(/_.*$/, "");                    // ugc_r3、ugc_hj → ugc：同一次修改后的各轮和专项
+  const cur = newest ? snapBest(all.filter(e => fam(e.run) === fam(newest.run))) : null;
+  return { cur, all: snapBest(all), famName: newest ? fam(newest.run) : "" };
+}
+function renderSnapQuick() {
+  const t = snapQuickTargets(), id = $("snap-sel").value;
+  const txt = e => e ? (e.reason === "到终点" ? fmtClock(e.seconds) : (e.frac * 100).toFixed(1) + "%") : "还没有";
+  $("sq-cur").textContent = txt(t.cur); $("sq-all").textContent = txt(t.all);
+  const live = MAP_NAME === TRAIN_MAP;
+  $("sq-live").textContent = live ? (LIVE && !LIVE.done ? "跟着训练" : "训练已停") : "没在训练";
+  document.querySelector('#snap-quick [data-q="live"]').disabled = !live;
+  document.querySelector('#snap-quick [data-q="cur"]').disabled = !t.cur;
+  document.querySelector('#snap-quick [data-q="all"]').disabled = !t.all;
+  document.querySelector('#snap-quick [data-q="cur"]').title = t.cur ? `当前这次训练（${t.famName}）里跑得最远的一局：${t.cur.run} #${t.cur.snapshot}` : "";
+  document.querySelector('#snap-quick [data-q="all"]').title = t.all ? `这张图所有训练里跑得最远的一局：${t.all.run} #${t.all.snapshot}` : "";
+  document.querySelectorAll("#snap-quick button").forEach(b => b.classList.toggle("sel",
+    b.dataset.q === "live" ? !id : b.dataset.q === "cur" ? !!(t.cur && id === t.cur.id) : !!(t.all && id === t.all.id && !(t.cur && t.cur.id === id))));
+}
+function pickSnap(id) {
+  if (!id) { $("snap-sel").value = ""; aiBest = -1; loadSnap(""); }
+  else {
+    if (![...$("snap-sel").options].some(o => o.value === id)) { const o = document.createElement("option"); o.value = id; $("snap-sel").appendChild(o); }
+    $("snap-sel").value = id; loadSnap(id);
+  }
+  snapListKey = ""; renderSnapList(); renderSnapQuick();
+}
+document.querySelectorAll("#snap-quick button").forEach(b => b.onclick = () => {
+  const t = snapQuickTargets();
+  pickSnap(b.dataset.q === "live" ? "" : (b.dataset.q === "cur" ? t.cur : t.all).id);
+});
+$("snap-more-t").onclick = () => {
+  const open = $("snap-list").style.display === "none";
+  $("snap-list").style.display = open ? "" : "none";
+  $("snap-more-t").textContent = open ? "全部快照 ▾" : "全部快照 ▸";
+};
+// 当前这一局的卡片
+function renderSnapNow() {
+  const m = aiRun && aiRun.meta;
+  const res = $("sn-res");
+  if (!m) { res.textContent = "还没有快照"; res.className = "sn-res"; $("sn-meta").textContent = ""; $("sn-fill").style.width = "0"; return; }
+  const ok = m.reason === "到终点";
+  res.textContent = ok ? `跑完 ${fmtClock(m.seconds)}` : `${m.reason} · 全程 ${(m.frac * 100).toFixed(1)}%`;
+  res.className = "sn-res " + (ok ? "ok" : "bad");
+  $("sn-fill").style.width = (ok ? 100 : m.frac * 100).toFixed(1) + "%";
+  $("sn-fill").className = "sn-fill" + (ok ? " ok" : "");
+  const pick = !!$("snap-sel").value;
+  $("sn-mode").textContent = pick ? "手动选择" : "跟随训练";
+  $("sn-mode").className = "sn-mode" + (pick ? " pick" : "");
+  // 黄线：同一次训练里跑得最远的位置
+  const same = snapIndex.filter(e => e.run === m.run && (e.map || "bkz_goldbhop") === MAP_NAME);
+  const bestFrac = same.length ? Math.max(...same.map(e => e.reason === "到终点" ? 1 : e.frac)) : 0;
+  $("sn-best").style.display = bestFrac > 0 && !ok ? "block" : "none";
+  $("sn-best").style.left = (bestFrac * 100).toFixed(1) + "%";
+  const tm = m.time ? " · " + new Date(m.time * 1000).toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit"}) : "";
+  $("sn-meta").textContent = `${m.run || "训练中"} · ${m.no} · 训练 ${m.steps_m.toFixed(1)}M 步${tm}` + (bestFrac > 0 && !ok ? ` · 黄线 = 这次训练最远 ${(bestFrac * 100).toFixed(1)}%` : "");
+}
+setInterval(() => { renderSnapList(); renderSnapNow(); renderSnapQuick(); }, 500);
+
+async function pollSnaps() {
+  try {
+    const idx = await (await fetch("snaps/index.json?" + Date.now())).json();
+    if (JSON.stringify(idx) !== JSON.stringify(snapIndex)) { snapIndex = idx; fillSnapSelect(); }
+  } catch (err) {}
+  setTimeout(pollSnaps, 10000);
+}
+async function loadSnap(id) {
+  if (!id) {  // 回到最新快照
+    $("auto").checked = true; lastSnap = -1; pendingRun = null; snapListKey = "";
+    return;
+  }
+  try {
+    const e = await (await fetch(`snaps/${id}.json?` + Date.now())).json();
+    const tag = typeof e.snapshot === "number" ? `快照 #${e.snapshot}` : e.snapshot;
+    const run = { title: `Eno · ${e.run} ${tag}（训练 ${e.steps_m.toFixed(1)}M 步）`, frames: e.frames.map(fromAI), isAI: true, t0: e.timer_start || 0,
+                  info: `${e.reason} · 全程 ${(e.frac * 100).toFixed(1)}% · ${e.seconds.toFixed(2)}s` + (e.note ? ` · ${e.note}` : "") };
+    { const ie = snapIndex.find(x => x.id === id) || {};
+      run.meta = { run: e.run, no: typeof e.snapshot === "number" ? `#${e.snapshot}` : String(e.snapshot), steps_m: e.steps_m, reason: e.reason,
+                   frac: e.frac, seconds: e.seconds, time: ie.time }; }
+    precompute(run);
+    aiRun = run; pendingRun = null; $("auto").checked = false;
+    $("src-ai").disabled = false;
+    setSource("ai");
+  } catch (err) { $("msg").textContent = "快照加载失败：" + id; setTimeout(() => $("msg").textContent = "", 3000); }
+}
+$("snap-sel").onchange = () => loadSnap($("snap-sel").value);
+// ?snap=快照id：打开时直接放这个快照（配合 &from=&to= 循环看卡点）
+if (_Q.get("snap")) { const _sid = _Q.get("snap"); (async () => { for (let k = 0; k < 40 && !snapIndex.length; k++) await new Promise(r => setTimeout(r, 250)); loadSnap(_sid); })(); }
+$("snap-fin").addEventListener("change", () => { snapListKey = ""; renderSnapList(); });
+// 声音开关：浏览器要求用户操作之后才能出声，所以在勾选时才初始化
+$("snd").onchange = async () => {
+  SND.on = $("snd").checked;
+  if (SND.on) { await soundInit(); if (SND.ctx.state === "suspended") await SND.ctx.resume(); }
+  try { localStorage.setItem("kz_sound", SND.on ? "1" : "0"); } catch (e) {}
+};
+
+// ---------------- 地图下拉框（viewer/maps/index.json，由 export_map3d.py 写入）
+async function loadMaps() {
+  let maps = [{ map: MAP_NAME }];
+  try { maps = await (await fetch("maps/index.json?" + Date.now())).json(); } catch (err) {}
+  const sel = $("map-sel");
+  sel.innerHTML = maps.map(m => {
+    const extra = m.demo ? ` · 世界记录 ${m.demo}` : "";
+    const tag = m.trained ? "" : "（未训练）";
+    return `<option value="${m.map}">${m.map}${tag}${extra}</option>`;
+  }).join("");
+  sel.value = MAP_NAME;
+}
+$("map-sel").onchange = () => { location.search = "?map=" + encodeURIComponent($("map-sel").value); };
+document.title = "KZ 3D 回放 · " + MAP_NAME;
+loadMaps();
+// 默认只看跑完的；记住上次的选择
+try { const v = localStorage.getItem("kz_snap_fin"); if (v !== null) $("snap-fin").checked = v === "1"; } catch (e) {}
+try { const v = localStorage.getItem("kz_snap_better"); if (v !== null) $("snap-better").checked = v === "1"; } catch (e) {}
+$("snap-better").onchange = () => { try { localStorage.setItem("kz_snap_better", $("snap-better").checked ? "1" : "0"); } catch (e) {} };
+$("snap-fin").onchange = () => {
+  try { localStorage.setItem("kz_snap_fin", $("snap-fin").checked ? "1" : "0"); } catch (e) {}
+  fillSnapSelect();
+};
+
+// ================================================================ 每帧更新
+function lerpFrame(run, t) {
+  const n = run.frames.length, i = Math.min(Math.floor(t), n - 1), j = Math.min(i + 1, n - 1), a = t - i;
+  const A = run.frames[i], B = run.frames[j];
+  if (A.duck !== B.duck) return { ...A, idx: i };  // 换碰撞盒的那一帧中心会跳 18，不插值
+  let dy = B.yaw - A.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  return { ...A, x: A.x + (B.x - A.x) * a, y: A.y + (B.y - A.y) * a, z: A.z + (B.z - A.z) * a, yaw: A.yaw + dy * a,
+           pitch: A.pitch + (B.pitch - A.pitch) * a, vh: A.vh + (B.vh - A.vh) * a, idx: i };
+}
+
+// 两局都从"按 E 开始计时"那一刻对齐（起步专项的快照前面还有走到按钮的一段，不计时）
+function ghostT(run, o, t) { return clamp(t - (run.t0 || 0) + (o.t0 || 0), 0, o.frames.length - 1); }
+let eMsg = false;
+function update(dt) {
+  const run = current();
+  const rate = +$("rate").value;
+  if (playing) {
+    acc += dt * 100 * rate;
+    const n = Math.floor(acc); acc -= n; frame += n;
+    if (LOOP && frame > LOOP.to + 60) frame = LOOP.from;   // 片段播完停 0.6 秒再从头
+    if (frame >= run.frames.length + 150) {  // 播完停 1.5 秒后循环；有新快照就换成新的
+      frame = 0;
+      if (src === "ai" && pendingRun && $("auto").checked) { aiRun = pendingRun; pendingRun = null; setSource("ai"); return; }
+    }
+  }
+  const t = Math.min(frame + (playing ? acc : 0), run.frames.length - 1);
+  const f = lerpFrame(run, t);
+  soundUpdate(run, Math.floor(t));
+  const gdt = playing ? dt * rate : 0;  // 游戏时间
+  $("scrub").value = Math.floor(t);
+  $("scrub").style.setProperty("--p", (t / Math.max(1, run.frames.length - 1) * 100) + "%");
+  $("t-cur").textContent = (t / 100).toFixed(2) + "s";
+  updateDoors(run.frames[f.idx].doors);
+  updateBreaks(run.frames[f.idx].broken, f.idx);
+
+  const showHull = $("hull").checked || !CS;
+  const fp = cam === "fp";
+  placeBox(meBox, f); meBox.visible = !fp && showHull;
+  if (mePl) { setVisible(mePl, !fp); if (!fp) poseCSPlayer(mePl, f, gdt); }
+  meLabel.visible = !fp;
+  meLabel.position.copy(G(f.x, f.y, f.z + (f.duck ? 34 : 50)));
+
+  const o = other(), showGhost = $("ghost").checked && !!o;
+  ghostLabel.visible = showGhost; ghostBox.visible = showGhost && showHull;
+  if (ghostPl) setVisible(ghostPl, showGhost);
+  if (showGhost) {
+    const g = lerpFrame(o, ghostT(run, o, t));
+    placeBox(ghostBox, g);
+    if (ghostPl) poseCSPlayer(ghostPl, g, gdt);
+    ghostLabel.position.copy(G(g.x, g.y, g.z + (g.duck ? 34 : 50)));
+  }
+  if (MAP_NAME === TRAIN_MAP) drawMini(f, showGhost ? lerpFrame(o, ghostT(run, o, t)) : null);
+
+  const tp = trailGeo.attributes.position;
+  for (let k = 0; k < TRAIL; k++) {
+    const q = run.frames[Math.max(0, f.idx - (TRAIL - 1 - k))];
+    const v = G(q.x, q.y, q.z - (q.duck ? 16 : 34));
+    tp.setXYZ(k, v.x, v.y, v.z);
+  }
+  tp.needsUpdate = true;
+  trail.visible = !fp;
+
+  // 镜头
+  const eye = G(f.x, f.y, f.z + (f.vh ?? 17));
+  if (fp) {
+    camera.position.copy(eye);
+    const vy = f.yaw, vp = f.pitch;
+    camera.rotation.set(-vp * Math.PI / 180, vy - Math.PI / 2, 0);
+  } else if (cam === "tp") {
+    // 追随镜头：不跟视角转（strafe 时视角来回甩），只沿运动方向平滑跟随；停下时保持原方向。
+    // 镜头在身后偏上，看向人物前下方，让人物落在画面中上部，不被底部 HUD 挡住
+    const sp2 = Math.hypot(f.vx, f.vy);
+    const moveYaw = sp2 > 40 ? Math.atan2(f.vy, f.vx) : null;
+    if (camYaw === null || Math.abs(f.idx - lastCamIdx) > 30) camYaw = moveYaw ?? f.yaw;  // 首帧或拖动进度条：直接对准
+    else if (moveYaw !== null) {
+      let d = moveYaw - camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      camYaw += d * (1 - Math.exp(-dt * 3.5));
+    }
+    lastCamIdx = f.idx;
+    // 防穿墙：从头部向理想镜头位置打射线，碰到墙就把镜头拉到墙前；离开后再平滑退回
+    const want = G(-Math.cos(camYaw) * 170, -Math.sin(camYaw) * 170, 75);
+    const full = want.length();
+    camRay.set(eye, want.clone().normalize());
+    camRay.far = full + 10;
+    const hit = camRay.intersectObjects(mapMeshes, false)[0];
+    const allowed = hit ? Math.max(6, hit.distance - 10) : full;
+    camDist = allowed < camDist ? allowed : camDist + (allowed - camDist) * (1 - Math.exp(-dt * 4));
+    camera.position.copy(eye).add(want.multiplyScalar(camDist / full));
+    camera.lookAt(eye.clone().add(G(Math.cos(camYaw) * 60, Math.sin(camYaw) * 60, -55)));
+  } else {
+    camera.position.copy(G(f.x, f.y, f.z + 1100));
+    camera.lookAt(G(f.x + 0.01, f.y, f.z));
+  }
+  camera.updateMatrixWorld();
+  if (vm) { vm.mesh.root.visible = fp; if (fp) poseViewmodel(f, gdt); }
+  $("cross").style.display = fp ? "" : "none";
+
+  // HUD
+  const raw = run.frames[f.idx], prev = run.frames[Math.max(0, f.idx - 1)];
+  const sp = Math.hypot(f.vx, f.vy);
+  const gain = (Math.hypot(raw.vx, raw.vy) - Math.hypot(prev.vx, prev.vy)) * 100;  // 每秒
+  $("spd").textContent = sp.toFixed(0);
+  $("spd").style.color = gain > 5 ? "var(--gain)" : gain < -5 ? "var(--loss)" : "var(--text)";
+  $("sfill").style.width = clamp(sp / 400 * 100, 0, 100) + "%";
+  $("sfill").style.background = sp > 299.5 ? "var(--cap)" : "rgba(255,255,255,.85)";
+  $("p-gain").textContent = (gain >= 0 ? "+" : "") + gain.toFixed(0);
+  $("p-vz").textContent = f.vz.toFixed(0);
+  showJumpStats(run, f.idx);
+  const js = run.jumpSpeed[f.idx];
+  $("p-jump").textContent = js == null ? "–" : js.toFixed(0);
+  {  // 鼠标摆动：这一帧和上一帧的视角差（yaw 增大 = 向左转），换成每秒多少度
+    let dy = raw.yaw - prev.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)) * 180 / Math.PI * 100;
+    const w = clamp(Math.abs(dy) / 400, 0, 1) * 50;   // 400°/s 满格
+    const fl = $("m-fill").style;
+    if (dy > 0) { fl.left = (50 - w) + "%"; } else { fl.left = "50%"; }
+    fl.width = w + "%";
+    $("m-l").classList.toggle("on", dy > 15); $("m-r").classList.toggle("on", dy < -15);
+    $("m-val").textContent = (dy > 15 ? "← " : dy < -15 ? "→ " : "") + Math.abs(dy).toFixed(0) + "°/s";
+  }
+  [["k-w", 1], ["k-s", 2], ["k-a", 4], ["k-d", 8], ["k-j", 16], ["k-c", 32]].forEach(([id, b]) => $(id).classList.toggle("on", (raw.keys & b) !== 0));
+  if (sp > 30) {
+    let ang = Math.atan2(f.vy, f.vx) - f.yaw; ang = Math.atan2(Math.sin(ang), Math.cos(ang)) * 180 / Math.PI;
+    $("st-dot").style.left = (50 - clamp(ang, -90, 90) / 90 * 50) + "%";
+    $("st-ang").textContent = Math.abs(ang).toFixed(0) + "°";
+  }
+  $("i-title").textContent = run.title;
+  const t0 = run.t0 || 0;
+  $("i-time").textContent = t < t0 ? "未开始计时" : ((t - t0) / 100).toFixed(2) + "s";
+  // 起步：按 E 的那一刻提示"计时开始"
+  const showE = t0 > 0 && t >= t0 && t < t0 + 120;
+  if (showE) { $("msg").textContent = "按 E · 计时开始"; eMsg = true; }
+  else if (eMsg) { $("msg").textContent = ""; eMsg = false; }
+  $("i-prog").textContent = run.info;
+  $("i-jumps").textContent = run.jumpCount[f.idx];
+  $("i-state").textContent = (raw.og ? "地面" : (f.vz > 0 ? "上升" : "下落")) + (f.duck ? " · 蹲" : (f.vh < 16.99 ? " · 正在下蹲" : ""));
+  $("i-z").textContent = (f.z - (f.duck ? 18 : 36)).toFixed(1);
+  // 到终点：画面中间显示用时（如 1:24.33），停留 3 秒（自动重播/换下一局时也能看清）
+  const last = run.frames.length - 1;
+  const finished = run.isAI ? /到终点/.test(run.info || "") : true;
+  if (finished && t >= last - 1) {
+    finUntil = performance.now() + 3000;
+    $("fin-time").textContent = fmtTime((last - (run.t0 || 0)) / 100);
+    $("fin-who").textContent = run.title;
+  } else if (t < last - 1 && t > 50) finUntil = 0;  // 拖回中间或者重新开始播放：马上隐藏
+  $("finish").classList.toggle("show", performance.now() < finUntil);
+}
+let finUntil = 0;
+$("scap").style.left = (300 / 400 * 100) + "%";
+// 跳跃统计框放在速度框正上方
+function placeJS() { const h = $("hud-speed").offsetHeight; document.documentElement.style.setProperty("--js-bottom", (80 + (h ? h + 10 : 0)) + "px"); }
+placeJS(); addEventListener("resize", placeJS);
+// 设置面板：右上角齿轮展开/收起；窄屏（手机）默认收起，免得挡住画面
+function setPanelOpen(open) {
+  $("controls").classList.toggle("collapsed", !open);
+  $("ui-toggle").classList.toggle("open", open);
+}
+setPanelOpen(!matchMedia("(max-width: 760px)").matches);
+// 训练卡片：点标题折叠；窗口矮或手机上默认折叠；记住上次的选择
+(() => {
+  let fold = innerHeight < 760 || matchMedia("(max-width: 760px)").matches;
+  try { const v = localStorage.getItem("kz_train_fold"); if (v !== null) fold = v === "1"; } catch (e) {}
+  $("train").classList.toggle("folded", fold);
+  $("train-head").onclick = () => {
+    const f = !$("train").classList.contains("folded");
+    $("train").classList.toggle("folded", f);
+    try { localStorage.setItem("kz_train_fold", f ? "1" : "0"); } catch (e) {}
+    miniT = 0; updateTrain();
+  };
+  $("swarm").onchange = updateTrain;
+  const showView = v => {
+    $("tview-map").style.display = v === "map" ? "" : "none"; $("tview-curve").style.display = v === "curve" ? "" : "none";
+    $("tv-map").classList.toggle("sel", v === "map"); $("tv-curve").classList.toggle("sel", v === "curve");
+    try { localStorage.setItem("kz_train_view", v); } catch (e) {}
+    miniT = 0; updateTrain();
+  };
+  $("tv-map").onclick = () => showView("map"); $("tv-curve").onclick = () => showView("curve");
+  try { if (localStorage.getItem("kz_train_view") === "curve") showView("curve"); } catch (e) {}
+})();
+$("ui-toggle").onclick = () => setPanelOpen($("controls").classList.contains("collapsed"));
+
+// ================================================================ 交互
+$("src-ai").onclick = () => aiRun && setSource("ai");
+$("src-demo").onclick = () => setSource("demo");
+document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => setCam(b.dataset.cam));
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "❚❚" : "▶"; };
+$("scrub").oninput = e => { frame = +e.target.value; acc = 0; };
+
+// ================================================================ 标注（viewer/notes/<地图>.json，由 viewer_server.py 读写；训练用 notes.py 读）
+const NOTE_COLORS = { "录像失误": "#ff6b6b", "可以优化": "#ffd166", "必须这样": "#7ee787", "其它": "#b8c0cc" };
+let notes = [], noteA = null, noteB = null, noteSprites = [];
+const noteMarks = new THREE.Group(); scene.add(noteMarks);
+function noteSrc() { return src === "demo" ? "demo" : ($("snap-sel").value ? "snap:" + $("snap-sel").value : (current().snapId ? "snap:" + current().snapId : "live")); }
+function noteSrcName(v) { return v === "demo" ? "世界记录" : v === "live" ? "Eno 直播" : "Eno 快照 " + v.slice(5); }
+function notePoint() {
+  const run = current(), k = Math.max(0, Math.min(Math.floor(frame), run.frames.length - 1)), f = run.frames[k];
+  return { t: +(k / 100).toFixed(2), x: Math.round(f.x), y: Math.round(f.y), z: Math.round(f.z) };
+}
+function noteMsg(t) { $("nt-msg").textContent = t; }
+function showRange() {
+  const fmt = p => p ? `${p.t.toFixed(2)}s` : "–";
+  $("nt-range").textContent = noteA || noteB ? `${noteSrcName(noteSrc())}：${fmt(noteA)} → ${fmt(noteB)}` : "还没选路段：暂停在开始处点\"起点\"，再到结束处点\"终点\"";
+}
+$("nt-a").onclick = () => { noteA = notePoint(); noteA.src = noteSrc(); showRange(); };
+$("nt-b").onclick = () => { noteB = notePoint(); noteB.src = noteSrc(); showRange(); };
+async function loadNotes() {
+  try {
+    const r = await fetch("/api/notes?map=" + encodeURIComponent(MAP_NAME) + "&_=" + Date.now());
+    if (!r.ok) throw 0;
+    notes = await r.json(); noteMsg("");
+  } catch (e) { notes = []; noteMsg("标注服务没开：请用桌面上的「KZ 3D回放」重新打开页面"); }
+  renderNotes();
+}
+async function saveNotes(req) {   // req = {add: 标注} 或 {del: 编号}；服务端返回最新整份列表
+  try {
+    const r = await fetch("/api/notes?map=" + encodeURIComponent(MAP_NAME), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    notes = j; return true;
+  } catch (e) { noteMsg("保存失败：" + e.message); return false; }
+}
+$("nt-save").onclick = async () => {
+  if (!noteA || !noteB) return noteMsg("先选好起点和终点");
+  if (noteA.src !== noteB.src) return noteMsg("起点和终点要在同一个回放里选");
+  let [a, b] = noteA.t <= noteB.t ? [noteA, noteB] : [noteB, noteA];
+  const n = { id: Date.now().toString(36), map: MAP_NAME, type: $("nt-type").value, text: $("nt-text").value.trim(), src: a.src,
+              t0: a.t, t1: b.t, p0: [a.x, a.y, a.z], p1: [b.x, b.y, b.z], created: new Date().toISOString() };
+  if (await saveNotes({ add: n })) { noteMsg(`已保存（共 ${notes.length} 条）`); noteA = noteB = null; $("nt-text").value = ""; showRange(); renderNotes(); }
+};
+async function jumpNote(n) {
+  if (n.src === "demo") { if (src !== "demo") setSource("demo"); }
+  else if (n.src.startsWith("snap:")) {
+    const id = n.src.slice(5);
+    if ($("snap-sel").value !== id || src !== "ai") {
+      if (!snapIndex.some(e => e.id === id)) return noteMsg("这条标注用的快照已经不在了");
+      $("snap-sel").value = id; await loadSnap(id);
+    }
+  }
+  if (playing) $("play").click();
+  frame = Math.round(n.t0 * 100);
+}
+function renderNotes() {
+  noteSprites.forEach(sp => scene.remove(sp)); noteSprites = [];
+  while (noteMarks.children.length) noteMarks.remove(noteMarks.children[0]);
+  const box = $("nt-list"); box.innerHTML = "";
+  notes.forEach((n, i) => {
+    const col = NOTE_COLORS[n.type] || "#b8c0cc";
+    const el = document.createElement("div"); el.className = "nt-item";
+    el.innerHTML = `<div class="nt-h"><span class="nt-dot" style="background:${col}"></span><b>${i + 1}. ${n.type}</b><span class="nt-t">${noteSrcName(n.src)} ${n.t0.toFixed(2)}–${n.t1.toFixed(2)}s</span></div>` +
+                   (n.text ? `<div class="nt-x"></div>` : "") + `<div class="nt-ops"><button data-op="go">跳到这里</button><button data-op="del">删除</button></div>`;
+    if (n.text) el.querySelector(".nt-x").textContent = n.text;
+    el.querySelector('[data-op="go"]').onclick = () => jumpNote(n);
+    el.querySelector('[data-op="del"]').onclick = async () => {
+      if (!confirm(`删除第 ${i + 1} 条标注？`)) return;
+      if (await saveNotes({ del: n.id })) { noteMsg("已删除"); renderNotes(); }
+    };
+    box.appendChild(el);
+    // 3D 标记：起点、终点各一个竖立的彩色柱子，中间连线，起点上方写编号和类型
+    const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false });
+    for (const p of [n.p0, n.p1]) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 90, 10), mat);
+      m.position.copy(G(p[0], p[1], p[2] + 10)); m.renderOrder = 9; noteMarks.add(m);
+    }
+    const lg = new THREE.BufferGeometry().setFromPoints([G(n.p0[0], n.p0[1], n.p0[2] + 50), G(n.p1[0], n.p1[1], n.p1[2] + 50)]);
+    const ln = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: col, depthTest: false })); ln.renderOrder = 9; noteMarks.add(ln);
+    const sp = makeLabel(); setLabel(sp, `${i + 1}. ${n.type}`, col); sp.position.copy(G(n.p0[0], n.p0[1], n.p0[2] + 70)); noteSprites.push(sp);
+  });
+  if (!notes.length) box.innerHTML = '<div id="nt-msg2" style="font-size:11px;color:var(--faint)">这张图还没有标注</div>';
+}
+loadNotes();
+setInterval(() => { if (!document.hidden && document.activeElement?.id !== "nt-text") loadNotes(); }, 20000);
+
+addEventListener("keydown", e => {
+  if (/^(TEXTAREA|SELECT)$/.test(e.target.tagName) || (e.target.tagName === "INPUT" && !/^(checkbox|range)$/.test(e.target.type))) return;
+  if (e.code === "Space") { $("play").click(); e.preventDefault(); }
+  if (e.code === "ArrowRight") { if (playing) $("play").click(); frame = Math.min(frame + 1, current().frames.length - 1); }
+  if (e.code === "ArrowLeft") { if (playing) $("play").click(); frame = Math.max(frame - 1, 0); }
+  if (e.key === "1") setCam("fp"); if (e.key === "2") setCam("tp"); if (e.key === "3") setCam("top");
+  if (e.key === "h" || e.key === "H") document.querySelectorAll(".panel").forEach(p => p.style.display = p.style.display === "none" ? "" : "none");
+});
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.fov = 2 * Math.atan(Math.tan(Math.PI / 4) / camera.aspect) * 180 / Math.PI;  // 水平视野 90°（CS 默认）
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+setSource("demo"); setCam("tp");
+if (!CS) $("msg").textContent = "";
+pollAI();
+pollSnaps();
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+  update(dt);
+  renderer.clear();
+  renderer.render(scene, camera);
+  if (vm && cam === "fp") { renderer.clearDepth(); renderer.render(vmScene, camera); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

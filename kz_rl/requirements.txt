@@ -1,0 +1,7 @@
+# PyTorch 请按显卡和 CUDA 版本从 https://pytorch.org 选择安装命令（需要 CUDA 版），例如：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+numpy
+scipy
+# kzsim.py / mapenv.py 的 VecEnv 接口用到：
+gymnasium
+stable-baselines3
